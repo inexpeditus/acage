@@ -7,7 +7,7 @@
 # fingerprint is published at https://alpinelinux.org/cloud/ and which ships
 # with acage as share/image-signing.asc.
 
-ALPINE_IMAGE_BASE=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/cloud
+ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
 ALPINE_IMAGE_KEY_FPR=F26ADFADBAE702EF7AF637459DA7EF23BFFCDF22   # Tomalok, Alpine cloud images
 ALPINE_IMAGE_KEY_URL=https://alpinelinux.org/cloud/
 
@@ -20,6 +20,35 @@ alpine_image_cloudinit_extra() { echo "package_update: true"; }
 alpine_latest_image_name() {
   grep -oE "generic_alpine-[0-9]+\.[0-9]+\.[0-9]+-$1-uefi-cloudinit-r[0-9]+\.qcow2" \
     | sort -uV | tail -1
+}
+
+# alpine_find_image ARCH TMPDIR -> sets ALPINE_IMAGE_BASE and ALPINE_IMAGE_NAME
+# to the newest published image. A new Alpine release can come out before its
+# cloud images, so when latest-stable has none the newest four release branches
+# (about what Alpine still supports) are tried. Returns 1 when Alpine can't be
+# reached, 2 when no branch has an image.
+alpine_find_image() {
+  local arch=$1 tmp=$2 v branches=""
+  ALPINE_IMAGE_BASE="" ALPINE_IMAGE_NAME=""
+  alpine_branch_image latest-stable "$arch" "$tmp" && return 0
+  curl -fsSL --max-time 30 -o "$tmp/branches.html" "$ALPINE_MIRROR/" 2>/dev/null || return 1
+  branches=$(grep -oE 'v[0-9]+\.[0-9]+/' "$tmp/branches.html" | tr -d / | sort -uVr | head -4) || true
+  for v in $branches; do
+    alpine_branch_image "$v" "$arch" "$tmp" || continue
+    log "Alpine's latest release has no VM image yet; using Alpine $v"
+    return 0
+  done
+  return 2
+}
+
+# alpine_branch_image BRANCH ARCH TMPDIR -> like alpine_find_image, for one branch.
+alpine_branch_image() {
+  local base=$ALPINE_MIRROR/$1/releases/cloud name
+  rm -f "$3/index.html"
+  curl -fsSL --max-time 30 -o "$3/index.html" "$base/" 2>/dev/null || return 1
+  name=$(alpine_latest_image_name "$2" <"$3/index.html") || return 1
+  [ -n "$name" ] || return 1
+  ALPINE_IMAGE_BASE=$base ALPINE_IMAGE_NAME=$name
 }
 
 # Images are cached under their own versioned Alpine file name, so a new
@@ -72,11 +101,11 @@ alpine_prune_cache() {
 # alpine_image_ensure ARCH -> makes sure the latest Alpine image is cached,
 # downloading and verifying it only when a newer one is published. Prints the
 # cached path on stdout. Falls back to the newest cached image when Alpine
-# can't be reached. The cache is $IMAGE_CACHE, owned by you (no sudo).
+# can't be reached or offers nothing newer. The cache is $IMAGE_CACHE, owned by you (no sudo).
 alpine_image_ensure() {
-  local arch=$1 tmp name cached want got
+  local arch=$1 tmp name cached want got rc=0
   if dry; then
-    run curl -fsSL "$ALPINE_IMAGE_BASE/ (pick the newest generic_alpine-*-$arch-uefi-cloudinit-r*.qcow2)"
+    run curl -fsSL "$ALPINE_MIRROR/latest-stable/releases/cloud/ (pick the newest generic_alpine-*-$arch-uefi-cloudinit-r*.qcow2)"
     echo "(dry-run) would reuse it from $IMAGE_CACHE if already there, else download and verify it" >&2
     echo "$IMAGE_CACHE/generic_alpine-<latest>-$arch-uefi-cloudinit-r0.qcow2"
     return
@@ -85,15 +114,22 @@ alpine_image_ensure() {
   mkdir -p "$IMAGE_CACHE"
   tmp=$IMG_TMP
   log "Resolving the latest Alpine UEFI cloud image ($arch)"
-  if ! curl -fsSL --max-time 30 -o "$tmp/index.html" "$ALPINE_IMAGE_BASE/"; then
-    cached=$(alpine_cached_image "$arch")
-    [ -n "$cached" ] || die "Could not fetch Alpine's image list, and no image is cached"
-    warn "Could not reach Alpine; using the cached image $(basename "$cached")"
+  cached=$(alpine_cached_image "$arch")
+  alpine_find_image "$arch" "$tmp" || rc=$?
+  if [ "$rc" != 0 ]; then
+    if [ "$rc" = 1 ]; then want="Could not reach Alpine"; else want="Alpine has no VM image for $arch right now"; fi
+    [ -n "$cached" ] || die "$want, and no image is cached"
+    warn "$want; using the cached image $(basename "$cached")"
     echo "$cached"; return
   fi
-  name=$(alpine_latest_image_name "$arch" <"$tmp/index.html")
+  name=$ALPINE_IMAGE_NAME
   [[ "$name" =~ ^generic_alpine-[0-9]+\.[0-9]+\.[0-9]+-$arch-uefi-cloudinit-r[0-9]+\.qcow2$ ]] \
     || die "Could not determine the Alpine image name (got '$name')"
+  # Never go back to an older image than the one already here.
+  if [ -n "$cached" ] && [ "$(printf '%s\n' "$name" "$(basename "$cached")" | sort -V | tail -1)" != "$name" ]; then
+    log "The cached image $(basename "$cached") is newer than what Alpine offers; using it"
+    echo "$cached"; return
+  fi
   if [ -e "$IMAGE_CACHE/$name" ]; then
     log "$name is already downloaded and verified"
     echo "$IMAGE_CACHE/$name"; return

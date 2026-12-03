@@ -132,6 +132,8 @@ change behaviour.
 
 ### Fixed
 
+- When Alpine's latest release has no VM images yet, acage uses the newest
+  release that does, instead of failing on a computer without a cached image.
 - Project mode works with repositories that use SHA-256: the cage's copy is
   made in the host repository's format, instead of always SHA-1.
 - `acage status` no longer reports unpulled commits before the first `pull`
