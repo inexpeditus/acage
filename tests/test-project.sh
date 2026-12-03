@@ -63,7 +63,33 @@ test_project_mode_in_a_repo() {
   acage_run -n --disk 1   # small enough for any test machine's free space
   assert_rc 0
   assert_out "New cage 'my-shop'"
-  assert_out "qemu backend"
+  # The stand-in virsh refuses, so libvirt isn't usable.
+  assert_out "libvirt isn't usable here"
+  assert_out "(qemu backend"
+}
+
+test_project_mode_prefers_libvirt() {
+  stub virsh 'case "$*" in *net-list*) echo default ;; *) exit 1 ;; esac'
+  stub uname 'case "$1" in -m) echo x86_64 ;; *) echo Linux ;; esac'
+  stub perl 'exit 0'
+  make_repo "$TMP/shop"
+  cd "$TMP/shop"
+  acage_run -n --disk 1 --pool-dir "$POOL"
+  assert_out "(libvirt backend"
+  acage_run -n --disk 1 --pool-dir "$POOL" --backend qemu
+  assert_out "(qemu backend"
+  mkdir -p "$XDG_CONFIG_HOME/acage"
+  printf 'backend_shop=qemu\nproject_shop=%s\n' "$TMP/shop" >"$XDG_CONFIG_HOME/acage/config"
+  acage_run -n --disk 1 --pool-dir "$POOL"
+  assert_out "(qemu backend"
+}
+
+test_quick_finds_the_backend_of_its_default_vm() {
+  stub virsh "echo called >>'$TMP/virsh.log'; exit 1"
+  mkdir -p "$XDG_CONFIG_HOME/acage"
+  echo backend_quick=qemu >"$XDG_CONFIG_HOME/acage/config"
+  acage_run quick -n --disk 1 --pool-dir "$POOL"
+  [ ! -e "$TMP/virsh.log" ] || fail "the saved qemu backend wasn't used"
 }
 
 test_repo_url_is_cloned_first() {

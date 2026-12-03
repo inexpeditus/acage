@@ -67,7 +67,7 @@ usage() {
 Usage: acage <command> [name] [options]
        acage [URL] [options]      (project mode, below)
 
-Project mode (one cage per git project, qemu backend unless --backend):
+Project mode (one cage per git project):
   acage            In a git repository: make or reuse this project's cage,
                    copy the committed code in (uncommitted files stay here),
                    install its npm dependencies, start its dev server with a
@@ -153,7 +153,8 @@ Options for attach/ssh/push:
 
 General options:
   --backend NAME    libvirt (default), or qemu to run QEMU directly
-                    without libvirt
+                    without libvirt. quick and project mode fall back to
+                    qemu when libvirt isn't usable.
   --pool-dir DIR    Where images and disks are kept. Remembered for later
                     commands. Default: libvirt /var/lib/libvirt/images/acage
                     (/home/acage if / is a smaller, separate partition),
@@ -257,6 +258,8 @@ check_name() {
 case "$cmd" in project|pull|preview|status) project_resolve ;; esac
 # paste works on any cage, so only a missing name is looked up from the project.
 [ "$cmd" != paste ] || [ "$NAME_SET" = 1 ] || ! git rev-parse --git-dir >/dev/null 2>&1 || project_resolve
+# 'acage quick' without a name means the VM 'quick', so its backend is found too.
+[ "$cmd" != quick ] || [ "$NAME_SET" = 1 ] || { VM=quick; NAME_SET=1; }
 # A named VM uses the backend it was made on (saved at create), unless
 # --backend says otherwise.
 if [ "$NAME_SET" = 1 ] && [ "$BACKEND_SET" = 0 ] && valid_vm_name "$VM"; then
@@ -266,10 +269,14 @@ fi
 # Baking always uses the qemu backend: it needs no sudo and produces a plain
 # qcow2 that either backend can then base cages on.
 [ "$cmd" != bake ] || BACKEND=qemu
-# 'quick' and new project cages need no questions, so they default to the
-# qemu backend (no sudo); pass --backend to override.
+# New 'quick' and project cages should just work, so where libvirt (the stronger
+# isolation) can't be used they fall back to qemu, unless a backend was chosen.
 case "$cmd" in
-  quick|project) [ "$BACKEND_SET" = 1 ] || [ -n "${saved_backend:-}" ] || BACKEND=qemu ;;
+  quick|project)
+    if [ "$BACKEND_SET" = 0 ] && [ -z "${saved_backend:-}${ACAGE_BACKEND:-}" ] && ! libvirt_usable; then
+      log "libvirt isn't usable here; using the qemu backend"
+      BACKEND=qemu
+    fi ;;
 esac
 case "$BACKEND" in
   libvirt|qemu) ;;
@@ -381,8 +388,7 @@ cmd_bake() {
 # One command, no questions: create a VM with the defaults (the claude-code
 # harness, autostart on, image fingerprint accepted), then log straight into
 # the agent with its harness running. Reuses a cached golden image, so a repeat
-# launch is quick, and re-attaches if the VM already exists. Uses the qemu
-# backend unless --backend says otherwise.
+# launch is quick, and re-attaches if the VM already exists.
 cmd_quick() {
   ASSUME_YES=1; QUICK=1
   [ "$HARNESS_SET" = 1 ]   || HARNESS=claude-code
@@ -614,8 +620,8 @@ uninstall_qemu_vm_names() {
 
 # Destroys every VM on BACKEND (the argument) and removes its pool, in a
 # subshell that sources that backend. Run for the backend the user did NOT
-# select, so 'acage uninstall' clears what the other backend made -- notably
-# 'acage quick', which always uses qemu. VM teardown comes from the backend's
+# select, so 'acage uninstall' clears what the other backend made (quick
+# and project cages may be on either). VM teardown comes from the backend's
 # own list, so it works even when the acage config is already gone.
 uninstall_sweep_backend() {
   local be=$1 vm

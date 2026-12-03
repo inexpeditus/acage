@@ -125,9 +125,7 @@ harness and autostart on, the image fingerprint accepted), then log straight
 in to the
 .Ql agent
 account with its harness running.
-Uses the qemu backend unless
-.Fl -backend
-is given, reuses a cached golden image (see
+Falls back to the qemu backend where libvirt isn't usable, reuses a cached golden image (see
 .Cm bake )
 so a repeat launch is quick, and simply re-attaches if a machine named
 .Ar name
@@ -139,9 +137,7 @@ Project mode, with no questions.
 The first run makes a machine for the project, named after its directory (with
 .Ql -2 ,
 .Ql -3
-and so on if that name is taken), on the qemu backend unless
-.Fl -backend
-is given, with at most a quarter of the host's memory (2 to 8 GB), all its
+and so on if that name is taken), with at most a quarter of the host's memory (2 to 8 GB), all its
 cores and a 20 GB disk.
 It copies the committed state of the current branch, history included, into
 .Pa ~/name
@@ -326,6 +322,13 @@ runs
 .Xr qemu-system-x86_64 1
 directly as the invoking user, without libvirt, under QEMU's seccomp
 sandbox when QEMU supports it.
+A machine stays on the backend it was made on.
+.Cm quick
+and project mode fall back to
+.Cm qemu
+when the libvirt daemon doesn't answer without root, its
+.Ql default
+network is down, or the host isn't x86_64.
 .It Fl -disk Ar GB
 Disk size.
 The disk starts small and can grow to this size.

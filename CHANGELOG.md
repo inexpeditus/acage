@@ -14,7 +14,8 @@ change behaviour.
   `.env`, stay on the host), installs npm dependencies, starts the `dev`
   script with a live preview forwarded to `localhost`, and opens Claude in the
   project folder, continuing its last session. `acage URL` clones the
-  repository on the host first. Project cages default to the qemu backend.
+  repository on the host first. Project cages use libvirt, or
+  qemu where libvirt isn't usable.
 - `acage pull`: fetches the agent's commits into branch `acage/NAME` for
   review, without merging. The fetch checks every object, follows no
   submodules and takes no tags. `acage preview` reopens the preview and
@@ -48,8 +49,8 @@ change behaviour.
   automatically when one is cached for that harness set.
 - `acage quick [name]`: one command, no questions — create a VM with the
   defaults (the claude-code harness and autostart) and log straight in to the
-  agent with its harness running. Uses the qemu backend unless `--backend` is
-  given, reuses a cached golden image, and re-attaches if the VM already exists.
+  agent with its harness running. Uses libvirt, or qemu where it is not
+  usable, reuses a cached golden image, and re-attaches if the VM already exists.
 - Your account in the VM now has read/write access to the agent's files (a
   POSIX ACL that new files inherit), so you can inspect and edit everything the
   agent works on. The reverse stays blocked: the agent still can't read your
@@ -97,6 +98,11 @@ change behaviour.
 
 ### Security
 
+- New `acage quick` and project cages use the libvirt backend when it is usable
+  without root, so an escape from the VM doesn't land in your account. They
+  fall back to qemu otherwise, and `--backend qemu` still picks it. Creating a
+  libvirt cage may ask for your sudo password. Existing cages stay where they
+  are.
 - The qemu backend runs QEMU under its seccomp sandbox: a QEMU taken over
   from inside the VM can't start programs, gain privileges or use obsolete
   syscalls. acage now puts QEMU in the background itself, since QEMU's own

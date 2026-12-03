@@ -31,6 +31,15 @@ prun() {
   if [ "$POOL_ROOT" = 1 ]; then run sudo "$@"; else run "$@"; fi
 }
 
+# libvirt_usable -> this host can run libvirt cages, and the libvirt daemon
+# answers without root. stdin is closed so virsh can't ask for a password.
+libvirt_usable() {
+  local c
+  [ "$(uname -m)" = x86_64 ] || return 1
+  for c in virsh qemu-img perl sudo; do command -v "$c" >/dev/null || return 1; done
+  virsh -c qemu:///system net-list --name </dev/null 2>/dev/null | grep -qx default
+}
+
 need() { command -v "$1" >/dev/null || die "$1 is required${2:+ ($2)}"; }
 
 # Host tool checks are collected so every missing one is reported at once, with
