@@ -95,18 +95,19 @@ image_prepare_disk() {
 }
 
 # image_base_in_use BASE -> 0 if any VM overlay still has BASE as its backing
-# file. Overlays only live in the qemu backend's pool, so scan there (both the
-# active pool and the default, to cover a libvirt run that must not prune a
-# base the qemu VMs depend on).
+# file. Overlays only live in the qemu backend's pool, so scan there (the active
+# pool, the saved qemu pool and the default, to cover a libvirt run that must not
+# prune a base the qemu VMs depend on). -U reads the disk of a running VM, which
+# is locked; a disk that can't be read counts as using the base.
 image_base_in_use() {
-  local base=$1 dir d bf
-  for dir in "${POOL_DIR:-}/vms" "${XDG_DATA_HOME:-$HOME/.local/share}/acage/vms"; do
+  local base=$1 dir d info bf
+  for dir in "${POOL_DIR:-}/vms" "$(config_get pool_dir_qemu)/vms" "${XDG_DATA_HOME:-$HOME/.local/share}/acage/vms"; do
     [ -d "$dir" ] || continue
     for d in "$dir"/*/disk.qcow2; do
       [ -e "$d" ] || continue
-      bf=$(qemu-img info --output=json "$d" 2>/dev/null \
-           | sed -n 's/.*"backing-filename": *"\([^"]*\)".*/\1/p' | head -1)
-      [ "$bf" = "$base" ] && return 0
+      info=$(qemu-img info -U --output=json "$d" 2>/dev/null) || return 0
+      bf=$(sed -n 's/.*"backing-filename": *"\([^"]*\)".*/\1/p' <<<"$info" | head -1)
+      [ "$bf" != "$base" ] || return 0
     done
   done
   return 1

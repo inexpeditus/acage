@@ -90,3 +90,18 @@ test_image_ensure_never_goes_back_to_an_older_image() {
   mk_cached 3.24.1 x86_64 0
   assert_eq "$(basename "$(alpine_image_ensure x86_64 2>/dev/null)")" generic_alpine-3.24.1-x86_64-uefi-cloudinit-r0.qcow2
 }
+
+test_base_in_use_sees_running_vms_and_the_saved_qemu_pool() {
+  load_libs
+  mk_cached 3.24.1 x86_64 0
+  local base=$IMAGE_CACHE/generic_alpine-3.24.1-x86_64-uefi-cloudinit-r0.qcow2
+  mkdir -p "$TMP/qpool/vms/box"; : >"$TMP/qpool/vms/box/disk.qcow2"
+  ! image_base_in_use "$base" || fail "an unrelated folder was scanned"
+  config_set pool_dir_qemu "$TMP/qpool"
+  # Like the real one, refuses a running VM's disk unless -U is given.
+  stub qemu-img "case \"\$*\" in *-U*) echo '\"backing-filename\": \"$base\"' ;; *) exit 1 ;; esac"
+  image_base_in_use "$base" || fail "the running VM's base wasn't seen"
+  ! image_base_in_use "$base.other" || fail "another base counted as in use"
+  stub qemu-img 'exit 1'
+  image_base_in_use "$base.other" || fail "an unreadable disk must count as in use"
+}

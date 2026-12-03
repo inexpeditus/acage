@@ -132,6 +132,8 @@ change behaviour.
 
 ### Fixed
 
+- Cleaning up old Alpine images no longer deletes one that a running VM, or a
+  VM in another saved qemu pool, is built on.
 - When Alpine's latest release has no VM images yet, acage uses the newest
   release that does, instead of failing on a computer without a cached image.
 - Project mode works with repositories that use SHA-256: the cage's copy is
