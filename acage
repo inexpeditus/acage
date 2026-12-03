@@ -354,12 +354,13 @@ cmd_bake() {
   [ "$NO_PACKAGES" = 0 ] && [ -z "${SKIP_PACKAGES// }" ] \
     || die "--no-packages/--skip-packages aren't supported for 'bake': a golden image installs the full package set. Use them on 'create' instead."
   cmd_image                                  # make sure the verified base is cached
-  golden=$(alpine_golden_name "$IMAGE_ARCH" "$HARNESS")
-  [ -n "$golden" ] || die "No base image is cached"
-  if [ -e "$golden" ]; then
-    log "Golden image already exists: $(basename "$golden") (delete it to rebuild)"
+  golden=$(alpine_cached_golden "$IMAGE_ARCH" "$HARNESS")
+  if [ -n "$golden" ] && ! alpine_golden_old "$golden"; then
+    log "Golden image is up to date: $(basename "$golden") (delete it to rebuild)"
     return 0
   fi
+  golden=$(alpine_golden_name "$IMAGE_ARCH" "$HARNESS")
+  [ -n "$golden" ] || die "No base image is cached"
   BAKE=1
   if dry; then
     backend_create "$tmpvm"
@@ -378,10 +379,12 @@ cmd_bake() {
     die "Bake VM did not power off in time; see 'acage console $tmpvm', then 'acage delete $tmpvm --backend qemu'"
   fi
   log "Flattening to $(basename "$golden")"
-  if ! qemu-img convert -O qcow2 "$(vm_dir "$tmpvm")/disk.qcow2" "$golden"; then
-    rm -f "$golden"; backend_delete "$tmpvm"; die "Could not flatten the bake disk"
+  if ! qemu-img convert -O qcow2 "$(vm_dir "$tmpvm")/disk.qcow2" "$golden.part"; then
+    rm -f "$golden.part"; backend_delete "$tmpvm"; die "Could not flatten the bake disk"
   fi
+  mv "$golden.part" "$golden"
   backend_delete "$tmpvm"
+  alpine_prune_golden "$IMAGE_ARCH"
   log "Golden image ready: $(basename "$golden") ($(du -h "$golden" 2>/dev/null | cut -f1)); 'acage create --harness $HARNESS' will now use it."
 }
 
@@ -431,6 +434,10 @@ cmd_create() {
   if golden=$(alpine_cached_golden "$IMAGE_ARCH" "$HARNESS") && [ -n "$golden" ]; then
     GOLDEN=1
     log "Using golden image $(basename "$golden") (packages and harness already installed)"
+    ! alpine_golden_old "$golden" \
+      || warn "That golden image is over $GOLDEN_MAX_DAYS days old, so its programs may lack security updates; renew it with: acage bake --harness $HARNESS"
+  elif alpine_golden_outdated "$IMAGE_ARCH" "$HARNESS"; then
+    log "Not using the golden image: the Alpine version or package list has changed since it was made. Renew it with: acage bake --harness $HARNESS"
   fi
 
   backend_create "$VM"

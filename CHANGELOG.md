@@ -98,6 +98,10 @@ change behaviour.
 
 ### Security
 
+- Golden images (`acage bake`) are versioned: one made from another Alpine image
+  or package list is no longer used, which gave cages missing packages. acage
+  says when one is over two weeks old, `bake` then renews it, and outdated ones
+  are deleted once no VM is built on them.
 - New `acage quick` and project cages use the libvirt backend when it is usable
   without root, so an escape from the VM doesn't land in your account. They
   fall back to qemu otherwise, and `--backend qemu` still picks it. Creating a

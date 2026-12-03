@@ -67,21 +67,80 @@ alpine_harness_tag() {
   printf '%s' "${t:-none}"
 }
 
-# alpine_golden_name ARCH HARNESS_CSV -> the golden-image path for the cached
-# base of ARCH plus this harness set, or nothing if no base is cached. A golden
-# image is a flattened base with the packages and harness(es) pre-installed, so
-# a create from it skips the apk/npm work (see 'acage bake').
-alpine_golden_name() {
-  local base stem
+# A golden image is a flattened base with the packages and harness(es)
+# pre-installed, so a create from it skips the apk/npm work (see 'acage bake').
+# Its file name says what it was made from: the Alpine image, the harness set, a
+# fingerprint of everything the bake installs, and the date.
+GOLDEN_MAX_DAYS=14
+
+# alpine_golden_prefix ARCH HARNESS_CSV -> the path, without the date, of a golden
+# image that matches what a bake would make now; nothing if no base is cached.
+alpine_golden_prefix() {
+  local base tag fp
   base=$(alpine_cached_image "$1"); [ -n "$base" ] || return 0
-  stem=$(basename "$base" .qcow2)
-  echo "$IMAGE_CACHE/golden-${stem}__$(alpine_harness_tag "$2").qcow2"
+  tag=$(alpine_harness_tag "$2")
+  fp=$(HARNESS=${tag//+/,}; cloudinit_bake_userdata | sha256sum | cut -c1-12)
+  echo "$IMAGE_CACHE/golden-$(basename "$base" .qcow2)__${tag}__$fp"
 }
 
-# alpine_cached_golden ARCH HARNESS_CSV -> the golden-image path if it exists.
+# alpine_golden_name ARCH HARNESS_CSV -> the path a bake made today gets.
+alpine_golden_name() {
+  local prefix; prefix=$(alpine_golden_prefix "$1" "$2")
+  [ -z "$prefix" ] || echo "${prefix}__$(date +%Y%m%d).qcow2"
+}
+
+# alpine_cached_golden ARCH HARNESS_CSV -> the newest matching golden image.
 alpine_cached_golden() {
-  local g; g=$(alpine_golden_name "$1" "$2") || return 0
-  [ -n "$g" ] && [ -f "$g" ] && echo "$g"
+  local prefix f newest=""
+  prefix=$(alpine_golden_prefix "$1" "$2"); [ -n "$prefix" ] || return 0
+  for f in "${prefix}"__[0-9]*.qcow2; do [ ! -f "$f" ] || newest=$f; done
+  [ -z "$newest" ] || echo "$newest"
+}
+
+# alpine_golden_old FILE -> true when FILE was baked over GOLDEN_MAX_DAYS ago.
+alpine_golden_old() {
+  local d=${1##*__}; d=${d%.qcow2}
+  [ $(( ($(date +%s) - $(date -d "$d" +%s)) / 86400 )) -gt "$GOLDEN_MAX_DAYS" ]
+}
+
+# alpine_golden_files ARCH -> every golden image for ARCH, current or not.
+alpine_golden_files() {
+  local f
+  for f in "$IMAGE_CACHE"/golden-generic_alpine-*-"$1"-uefi-cloudinit-r*__*.qcow2; do
+    [ ! -f "$f" ] || echo "$f"
+  done
+}
+
+# alpine_golden_tag FILE -> its harness set, as alpine_harness_tag writes it.
+alpine_golden_tag() {
+  local t; t=$(basename "$1" .qcow2); t=${t#*__}
+  echo "${t%%__*}"
+}
+
+# alpine_golden_outdated ARCH HARNESS_CSV -> true if there are golden images for
+# this harness set, but they were made from another Alpine image or package list.
+alpine_golden_outdated() {
+  local f tag; tag=$(alpine_harness_tag "$2")
+  [ -z "$(alpine_cached_golden "$1" "$2")" ] || return 1
+  while IFS= read -r f; do
+    [ "$(alpine_golden_tag "$f")" != "$tag" ] || return 0
+  done < <(alpine_golden_files "$1")
+  return 1
+}
+
+# alpine_prune_golden ARCH -> deletes the golden images for ARCH that new cages
+# no longer use and no VM is built on.
+alpine_prune_golden() {
+  local f tag
+  while IFS= read -r f; do
+    tag=$(alpine_golden_tag "$f")
+    [ "$f" != "$(alpine_cached_golden "$1" "${tag//+/,}")" ] || continue
+    if image_base_in_use "$f"; then
+      log "Keeping $(basename "$f"): a VM still overlays it"
+    else
+      rm -f "$f" && log "Removed the outdated golden image $(basename "$f")"
+    fi
+  done < <(alpine_golden_files "$1")
 }
 
 # alpine_prune_cache ARCH KEEP -> deletes cached images for ARCH other than KEEP.
@@ -153,5 +212,6 @@ alpine_image_ensure() {
   install -m 0644 "$tmp/img" "$IMAGE_CACHE/$name"
   log "Verified image cached at $IMAGE_CACHE/$name"
   alpine_prune_cache "$arch" "$name"
+  alpine_prune_golden "$arch"
   echo "$IMAGE_CACHE/$name"
 }

@@ -105,3 +105,50 @@ test_base_in_use_sees_running_vms_and_the_saved_qemu_pool() {
   stub qemu-img 'exit 1'
   image_base_in_use "$base.other" || fail "an unreadable disk must count as in use"
 }
+
+# mk_golden HARNESS DAYS_OLD -> a golden image that matches the current packages.
+mk_golden() { : >"$(alpine_golden_prefix x86_64 "$1")__$(date -d "-$2 days" +%Y%m%d).qcow2"; }
+
+test_golden_matches_only_the_current_packages() {
+  load_libs; HARNESS=claude-code
+  mk_cached 3.24.1 x86_64 0
+  assert_eq "$(alpine_cached_golden x86_64 claude-code)" ""
+  ! alpine_golden_outdated x86_64 claude-code || fail "outdated without any golden image"
+  mk_golden claude-code 20; mk_golden claude-code 1
+  [[ "$(alpine_cached_golden x86_64 claude-code)" == *"__$(date -d '-1 days' +%Y%m%d).qcow2" ]] || fail "not the newest"
+  assert_eq "$(alpine_cached_golden x86_64 pi)" ""
+  alpine_base_packages() { echo "git openssh newpackage"; }
+  assert_eq "$(alpine_cached_golden x86_64 claude-code)" ""
+  alpine_golden_outdated x86_64 claude-code || fail "a changed package list wasn't noticed"
+  ! alpine_golden_outdated x86_64 pi || fail "pi never had a golden image"
+}
+
+test_golden_harness_order_does_not_matter() {
+  load_libs
+  mk_cached 3.24.1 x86_64 0
+  assert_eq "$(alpine_golden_prefix x86_64 pi,claude-code)" "$(alpine_golden_prefix x86_64 claude-code,pi)"
+}
+
+test_golden_age() {
+  load_libs
+  alpine_golden_old "/x/golden-a__pi__abc__$(date -d '-20 days' +%Y%m%d).qcow2" || fail "20 days is old"
+  ! alpine_golden_old "/x/golden-a__pi__abc__$(date -d '-3 days' +%Y%m%d).qcow2" || fail "3 days isn't old"
+}
+
+test_prune_golden_keeps_current_ones_and_those_in_use() {
+  load_libs
+  mk_cached 3.24.1 x86_64 0
+  mk_golden claude-code 20; mk_golden claude-code 1; mk_golden pi 1
+  local old="$IMAGE_CACHE/golden-generic_alpine-3.24.0-x86_64-uefi-cloudinit-r0__pi.qcow2"
+  : >"$old"   # the name from before versioning
+  stub qemu-img "echo '\"backing-filename\": \"$old\"'"
+  mkdir -p "$TMP/qpool/vms/box"; : >"$TMP/qpool/vms/box/disk.qcow2"
+  config_set pool_dir_qemu "$TMP/qpool"
+  alpine_prune_golden x86_64 2>/dev/null
+  [ -e "$old" ] || fail "deleted one that a VM uses"
+  rm -r "$TMP/qpool"
+  alpine_prune_golden x86_64 2>/dev/null
+  [ ! -e "$old" ] || fail "kept an outdated one"
+  assert_eq "$(alpine_golden_files x86_64 | wc -l)" 2
+  [ -n "$(alpine_cached_golden x86_64 pi)" ] || fail "another harness's current one was deleted"
+}
