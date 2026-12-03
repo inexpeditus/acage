@@ -126,6 +126,8 @@ change behaviour.
 
 ### Fixed
 
+- Project mode works with repositories that use SHA-256: the cage's copy is
+  made in the host repository's format, instead of always SHA-1.
 - `acage status` no longer reports unpulled commits before the first `pull`
   when the agent hasn't committed anything, and a `pull` with nothing new says
   so instead of "0 commit(s)".

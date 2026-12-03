@@ -137,3 +137,39 @@ test_review_flags_are_quiet_for_ordinary_changes() {
   OUT=$(project_review_flags agent 2>&1)
   assert_eq "$OUT" ""
 }
+
+# copy_in_setup FORMAT -> a host repository in FORMAT, and a stand-in ssh that
+# runs commands in a fake agent home ($REMOTE).
+copy_in_setup() {
+  REMOTE=$TMP/vm-home
+  mkdir -p "$REMOTE" "$TMP/host"
+  stub ssh 'for a; do last=$a; done; export HOME="'"$REMOTE"'"; cd "$HOME" && exec sh -c "$last"'
+  load_libs qemu
+  SSH_HOST=127.0.0.1 SSH_PORT=2222 PROJECT_ROOT=$TMP/host
+  git -C "$PROJECT_ROOT" init -q --object-format="$1" -b main
+  echo hi >"$PROJECT_ROOT/README"
+  git -C "$PROJECT_ROOT" add README
+  git -C "$PROJECT_ROOT" -c user.name=t -c user.email=t@example.invalid commit -qm init
+}
+
+test_copy_in_keeps_the_hash_format() {
+  local f
+  for f in sha1 sha256; do
+    rm -rf "$TMP/vm-home" "$TMP/host"
+    copy_in_setup "$f"
+    project_copy_in 2>/dev/null
+    assert_eq "$(git -C "$REMOTE/box" rev-parse --show-object-format)" "$f"
+    assert_eq "$(git -C "$REMOTE/box" rev-parse HEAD)" "$(git -C "$PROJECT_ROOT" rev-parse HEAD)"
+  done
+}
+
+test_copy_in_replaces_only_an_empty_repository_in_the_wrong_format() {
+  copy_in_setup sha256
+  git init -q --object-format=sha1 "$REMOTE/box"
+  echo work >"$REMOTE/box/file"
+  assert_fails "was left alone" project_copy_in
+  [ -f "$REMOTE/box/file" ] || fail "the agent's file was removed"
+  rm "$REMOTE/box/file"
+  project_copy_in 2>/dev/null
+  assert_eq "$(git -C "$REMOTE/box" rev-parse HEAD)" "$(git -C "$PROJECT_ROOT" rev-parse HEAD)"
+}

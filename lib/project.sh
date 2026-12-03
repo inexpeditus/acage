@@ -162,7 +162,7 @@ project_create() {
 # ~/NAME in the cage, history included. Uncommitted and untracked files (a
 # gitignored .env, say) stay on the host. The cage gets no git credentials.
 project_copy_in() {
-  local br dirty qbr size prog=""
+  local br dirty qbr size fmt rc=0 prog=""
   git -C "$PROJECT_ROOT" rev-parse -q --verify HEAD >/dev/null \
     || die "This repository has no commits yet; commit something first"
   br=$(git -C "$PROJECT_ROOT" symbolic-ref --short -q HEAD) || br=main
@@ -171,11 +171,19 @@ project_copy_in() {
 $(printf '%s\n' "$dirty" | head -10 | sed 's/^/    /')"
   if dry; then run git push "$VM:$VM" "HEAD:refs/heads/$br"; return 0; fi
   qbr=$(printf '%q' "$br")
+  # git can't push between SHA-1 and SHA-256 repositories, so the cage's uses
+  # the host's format. An empty one left in the wrong format is made again.
+  fmt=$(git -C "$PROJECT_ROOT" rev-parse --show-object-format)
   # updateInstead: a later push from the host updates the agent's checkout.
-  vm_ssh "$VM" "$AGENT_USER" "git init -q -b $qbr ~/$VM && cd ~/$VM \
+  vm_ssh "$VM" "$AGENT_USER" "if [ -d ~/$VM/.git ] && [ \"\$(git -C ~/$VM rev-parse --show-object-format)\" != $fmt ]; then
+      [ -z \"\$(git -C ~/$VM for-each-ref)\" ] && [ \"\$(ls -A ~/$VM)\" = .git ] || exit 3
+      rm -rf ~/$VM
+    fi
+    git init -q --object-format=$fmt -b $qbr ~/$VM && cd ~/$VM \
     && git config receive.denyCurrentBranch updateInstead \
-    && git config user.name 'acage agent' && git config user.email agent@acage.invalid" \
-    || die "Couldn't make the repository in the cage"
+    && git config user.name 'acage agent' && git config user.email agent@acage.invalid" || rc=$?
+  [ "$rc" != 3 ] || die "~/$VM in the cage isn't empty and doesn't use this repository's $fmt format, so it was left alone"
+  [ "$rc" = 0 ] || die "Couldn't make the repository in the cage"
   size=$(git -C "$PROJECT_ROOT" rev-list --disk-usage --objects HEAD 2>/dev/null | numfmt --to=iec 2>/dev/null) || size=""
   log "Copying '$br' and its history${size:+ (${size}B)} into the cage"
   # Big files (artwork, videos) skip git's delta search, which is most of the
