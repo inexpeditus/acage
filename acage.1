@@ -277,10 +277,8 @@ generated SSH key, all the SSH configuration entries and host keys, the image
 cache, the saved settings and the pool directory.
 It asks for confirmation like
 .Cm delete .
-Host packages are never removed; instead a command to remove the acage program
-and the packages nothing else needs is printed, for review.
-Machines on the other backend are not included, so run it once per backend
-used.
+Machines and the pool directory of the other backend are removed too.
+The acage program and host packages are not removed.
 .El
 .Pp
 Settings for

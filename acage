@@ -101,8 +101,7 @@ Commands:
   console NAME     Show the VM's serial console / boot output
   list             List VMs
   delete NAME      Delete a VM and its disk
-  uninstall        Remove every VM and all acage data, and print how to
-                   remove the host packages nothing else needs
+  uninstall        Remove every VM and all acage data
 
 Every VM has two accounts: 'agent', which runs the AI and has no root, and
 yours, which can use doas.
@@ -593,10 +592,6 @@ cmd_delete() {
   purge_vm "$VM"
 }
 
-# Removes everything acage put on this computer: every VM on this backend, the
-# generated SSH key, all its SSH config entries and host keys, the image cache,
-# the settings and the pool directory. It never removes host packages; it
-# prints a command to remove the ones nothing else needs at the end.
 # Lists VM names on the qemu backend (file-based, so no root and no prompt),
 # in a subshell so the current backend's functions and variables are untouched.
 # Used only to show them before an uninstall confirms.
@@ -620,6 +615,9 @@ uninstall_sweep_backend() {
     [ "$be" != qemu ] || run rm -rf "/tmp/acage-$(id -u)" )
 }
 
+# Removes everything acage put on this computer: every VM on both backends, the
+# generated SSH key, all its SSH config entries and host keys, the image cache,
+# the settings and the pool directories. Host packages are left alone.
 cmd_uninstall() {
   local vms vm key=$HOME/.ssh/id_acage other=qemu qvms=""
   [ "$BACKEND" = qemu ] && other=libvirt
@@ -636,8 +634,7 @@ cmd_uninstall() {
     echo "  - the image cache $(dirname "$IMAGE_CACHE")"
     echo "  - the settings $(dirname "$CONFIG_FILE")"
     echo "  - the pool directory $POOL_DIR (and the $other backend's)"
-    echo "The acage program and your host packages (QEMU, libvirt, ...) are NOT removed"
-    echo "here; a command to remove the unneeded packages is printed at the end."
+    echo "The acage program and your host packages (QEMU, libvirt, ...) are NOT removed."
   } >&2
   confirm_destroy "Uninstalling" "Nothing was removed"
   for vm in $vms; do
@@ -653,51 +650,6 @@ cmd_uninstall() {
   run rm -rf "$(dirname "$IMAGE_CACHE")"
   run rm -rf "$(dirname "$CONFIG_FILE")"   # last: purge_vm above reads/writes it
   log "Removed acage's data"
-  uninstall_pkg_hint
-}
-
-# Prints a reviewed command to remove the host packages acage needed, listing
-# only those nothing else installed still requires. The package manager works
-# out which that is (including packages that depend on each other); acage only
-# prints the command and never runs it.
-uninstall_pkg_hint() {
-  local mgr="" pkg req removable="" kept=""
-  if command -v pacman >/dev/null 2>&1; then mgr=pacman
-  elif command -v apt-get >/dev/null 2>&1; then mgr=apt; fi
-  echo >&2
-  if [ "$mgr" = pacman ]; then
-    for pkg in qemu-base edk2-ovmf libvirt libisoburn virtiofsd; do
-      pacman -Qq "$pkg" >/dev/null 2>&1 || continue
-      req=$(pacman -Qi "$pkg" 2>/dev/null | sed -n 's/^Required By *: *//p' | tr -s ' ')
-      case "$req" in ""|None|acage) removable="$removable $pkg" ;; *) kept="$kept $pkg (needed by $req);" ;; esac
-    done
-    log "To remove the acage program and the host packages nothing else needs:"
-    if pacman -Qq acage >/dev/null 2>&1; then
-      echo "    sudo pacman -Rns acage$removable" >&2
-    elif [ -n "$removable" ]; then
-      echo "    sudo pacman -Rns$removable   # plus the acage program, however you installed it" >&2
-    else
-      echo "    (every package acage used is still needed by something else)" >&2
-    fi
-  elif [ "$mgr" = apt ]; then
-    for pkg in qemu-system-x86 qemu-utils ovmf libvirt-daemon-system xorriso virtiofsd; do
-      dpkg -s "$pkg" >/dev/null 2>&1 || continue
-      if apt-cache rdepends --installed "$pkg" 2>/dev/null | sed '1,2d' | grep -q '[^[:space:]]'; then
-        kept="$kept $pkg"
-      else
-        removable="$removable $pkg"
-      fi
-    done
-    log "To remove the acage program and the host packages nothing else needs:"
-    echo "    sudo make uninstall        # the acage program, from the source checkout" >&2
-    [ -n "$removable" ] && echo "    sudo apt-get purge$removable && sudo apt-get autoremove --purge" >&2
-    [ -n "$removable" ] || echo "    (every package acage used is still needed by something else)" >&2
-  else
-    log "Remove the acage program and the host packages (QEMU, libvirt, UEFI firmware, xorriso, virtiofsd) with your package manager, if nothing else needs them."
-    return 0
-  fi
-  [ -z "$kept" ] || echo "  Kept, still needed by other software:$kept" >&2
-  echo "  Review the command before running it." >&2
 }
 
 need_name() { [ "$NAME_SET" = 1 ] || die "Which VM? acage $cmd NAME"; check_name; }

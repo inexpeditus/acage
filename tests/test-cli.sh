@@ -159,7 +159,7 @@ test_uninstall_needs_confirmation() {
   assert_rc 1; assert_out "Uninstalling needs confirmation"
 }
 
-test_uninstall_removes_all_data_and_prints_package_hint() {
+test_uninstall_removes_all_data() {
   fake_qemu_vm box
   fake_qemu_vm dev
   mkdir -p "$XDG_CONFIG_HOME/acage" "$HOME/.ssh" "$XDG_CACHE_HOME/acage/images"
@@ -168,21 +168,11 @@ test_uninstall_removes_all_data_and_prints_package_hint() {
   printf 'box ssh-ed25519 AAAAbox\nother ssh-ed25519 AAAAoth\n' >"$HOME/.ssh/known_hosts"
   : >"$HOME/.ssh/id_acage"; : >"$HOME/.ssh/id_acage.pub"
   : >"$XDG_CACHE_HOME/acage/images/img.qcow2"
-  # pacman present, reporting acage + qemu-base installed and qemu-base unneeded.
-  stub pacman 'case "$1 $2" in
-  "-Qq acage") exit 0 ;;
-  "-Qq qemu-base") exit 0 ;;
-  "-Qq"*) exit 1 ;;
-  "-Qi qemu-base") echo "Required By     : None" ;;
-  *) exit 1 ;;
-esac'
 
   acage_run uninstall --backend qemu --pool-dir "$POOL" -y
   assert_rc 0
   assert_out "removes everything acage set up"
   assert_out "box"; assert_out "dev"
-  assert_out "sudo pacman -Rns acage qemu-base"
-  assert_out "Review the command"
   [ ! -e "$POOL/vms/box" ] || fail "VM box not removed"
   [ ! -e "$POOL/vms/dev" ] || fail "VM dev not removed"
   [ ! -e "$XDG_CONFIG_HOME/acage" ] || fail "settings not removed"

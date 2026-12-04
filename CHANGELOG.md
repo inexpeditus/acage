@@ -35,9 +35,8 @@ change behaviour.
   progress and the tail of its log during first boot instead of waiting
   silently.
 - `acage uninstall`: removes every VM and all of acage's data (SSH key, config
-  entries, host keys, image cache, settings and pool directory), then prints a
-  reviewed command to remove the acage program and the host packages nothing
-  else needs. It never removes packages itself.
+  entries, host keys, image cache, settings and pool directory). It never
+  removes packages.
 - `install` and `create` check all required host tools up front and report
   every missing one at once, with a single `apt`/`pacman` install command,
   instead of failing one tool at a time.
