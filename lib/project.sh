@@ -128,24 +128,18 @@ project_git() { GIT_SSH_COMMAND=$(project_git_ssh) git -C "$PROJECT_ROOT" "$@"; 
 # project_create -> makes the project's cage with no questions: the project
 # defaults, then the same steps as 'acage create'.
 project_create() {
-  QUICK=1; ASSUME_YES=1
-  [ "$HARNESS_SET" = 1 ]   || HARNESS=claude-code
-  [ "$AUTOSTART_SET" = 1 ] || AUTOSTART=0   # the agent opens in the project folder instead
+  unattended_defaults 0   # no autostart: the agent opens in the project folder instead
   [ "$RAM_SET" = 1 ]       || RAM_MB=$(project_default_ram)
   [ "$VCPUS_SET" = 1 ]     || VCPUS=$(project_default_vcpus)
   [ "$DISK_SET" = 1 ]      || DISK_GB=20
   [ -n "$AGENT_MD" ]       || AGENT_MD=$DATA_DIR/project-agent.md
   validate_settings
   log "New cage '$VM' for $PROJECT_ROOT ($BACKEND backend; at most $RAM_MB MB RAM, $VCPUS vCPUs, $DISK_GB GB disk)"
-  want git; want xorriso; want ssh-keygen; want curl; want gpg; backend_check_deps
-  check_space "$DISK_GB" "a ${DISK_GB} GB VM disk"
-  check_space 1 "the Alpine image" "$IMAGE_CACHE"
-  pool_remember
-  # Saved first, so a create that fails half-way is retried under this name.
-  # A fresh cage starts with none of an earlier cage's progress.
+  create_prepare
+  # Saved before the VM is made, so a create that fails half-way is retried
+  # under this name. A fresh cage starts with none of an earlier cage's progress.
   config_set "project_$VM" "$PROJECT_ROOT"
   config_unset "project_copied_$VM"; config_unset "project_setup_$VM"; config_unset "preview_port_$VM"
-  cmd_image
   cmd_create
 }
 

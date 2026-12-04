@@ -148,7 +148,13 @@ vm_ssh() {
 vm_user() {
   local u
   u=$(config_get "user_$1")
-  echo "${u:-$(id -un | tr 'A-Z' 'a-z')}"
+  echo "${u:-$(host_user)}"
+}
+
+# forget_host_key VM -> removes VM's key from ~/.ssh/known_hosts. -f, since
+# ssh-keygen otherwise edits the login user's file, whatever HOME says.
+forget_host_key() {
+  [ ! -f "$HOME/.ssh/known_hosts" ] || ssh-keygen -R "$1" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1 || true
 }
 
 # attach VM [agent|user] -> interactive login, asking which account if not given.

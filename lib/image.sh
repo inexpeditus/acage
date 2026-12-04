@@ -80,12 +80,11 @@ image_prepare_disk() {
     # not delete a base an overlay still references.
     log "Creating a copy-on-write overlay on $(basename "$img")"
     prun qemu-img create -q -f qcow2 -F qcow2 -b "$img" "$disk" >/dev/null
-    prun qemu-img resize -q "$disk" "${DISK_GB}G"
   else
     log "Copying the image to $disk"
     prun qemu-img convert -O qcow2 "$img" "$disk"
-    prun qemu-img resize -q "$disk" "${DISK_GB}G"
   fi
+  prun qemu-img resize -q "$disk" "${DISK_GB}G"
 }
 
 # image_base_in_use BASE -> 0 if any VM overlay still has BASE as its backing
@@ -120,29 +119,30 @@ make_iso() {
   fi
 }
 
-# image_make_seed DEST -> builds the first-boot seed ISO at DEST.
+# image_make_seed DEST -> builds the first-boot seed ISO at DEST. A bake seed
+# has no accounts or keys, just the package/strip/poweroff config.
 image_make_seed() {
   local dest=$1 pub key tmp
-  # Bake seed: no accounts or keys, just the package/strip/poweroff config.
-  if [ "${BAKE:-0}" = 1 ]; then
-    tmp=$(mktemp -d); mkdir "$tmp/seed"
-    cloudinit_bake_userdata >"$tmp/seed/user-data"
-    printf 'instance-id: %s-%s\nlocal-hostname: %s\n' "$VM" "$(date +%s)" "$VM" >"$tmp/seed/meta-data"
-    make_iso "$tmp/seed" "$tmp/seed.iso" || { rm -rf "$tmp"; die "Could not build the bake seed ISO"; }
-    prun install -m 0644 "$tmp/seed.iso" "$dest"; rm -rf "$tmp"
-    log "Bake config written to $dest"
-    return
+  if [ "${BAKE:-0}" != 1 ]; then
+    pub=$(image_pubkey_file)
+    [ -f "$pub" ] || die "SSH public key not found: $pub"
+    key=$(head -1 "$pub")
+    [[ "$key" =~ ^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.+/=\ _:-]+$ ]] || die "$pub does not look like a single-line SSH public key"
   fi
-  pub=$(image_pubkey_file)
-  [ -f "$pub" ] || die "SSH public key not found: $pub"
-  key=$(head -1 "$pub")
-  [[ "$key" =~ ^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.+/=\ _:-]+$ ]] || die "$pub does not look like a single-line SSH public key"
   tmp=$(mktemp -d)
   mkdir "$tmp/seed"
-  cloudinit_userdata "$key" >"$tmp/seed/user-data"
+  if [ "${BAKE:-0}" = 1 ]; then
+    cloudinit_bake_userdata >"$tmp/seed/user-data"
+  else
+    cloudinit_userdata "$key" >"$tmp/seed/user-data"
+  fi
   printf 'instance-id: %s-%s\nlocal-hostname: %s\n' "$VM" "$(date +%s)" "$VM" >"$tmp/seed/meta-data"
   make_iso "$tmp/seed" "$tmp/seed.iso" || { rm -rf "$tmp"; die "Could not build the seed ISO"; }
   prun install -m 0644 "$tmp/seed.iso" "$dest"
   rm -rf "$tmp"
-  log "First-boot config written to $dest (your public key${GUEST_PW_HASH:+ and a password hash}; no plain secrets)"
+  if [ "${BAKE:-0}" = 1 ]; then
+    log "Bake config written to $dest"
+  else
+    log "First-boot config written to $dest (your public key${GUEST_PW_HASH:+ and a password hash}; no plain secrets)"
+  fi
 }

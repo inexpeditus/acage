@@ -163,7 +163,11 @@ test_uninstall_removes_all_data() {
   fake_qemu_vm box
   fake_qemu_vm dev
   mkdir -p "$XDG_CONFIG_HOME/acage" "$HOME/.ssh" "$XDG_CACHE_HOME/acage/images"
-  printf 'pool_dir_qemu=%s\nuser_box=roy\nuser_dev=roy\n' "$POOL" >"$XDG_CONFIG_HOME/acage/config"
+  # The libvirt pool, swept as the other backend, is a test folder too, and
+  # its root-owned files are removed through sudo.
+  mkdir -p "$TMP/lvpool"
+  stub sudo 'exec "$@"'
+  printf 'pool_dir_qemu=%s\npool_dir_libvirt=%s\nuser_box=roy\nuser_dev=roy\n' "$POOL" "$TMP/lvpool" >"$XDG_CONFIG_HOME/acage/config"
   printf 'Host other\n    User x\n\n# acage:begin box\nHost box\n# acage:end box\n' >"$HOME/.ssh/config"
   printf 'box ssh-ed25519 AAAAbox\nother ssh-ed25519 AAAAoth\n' >"$HOME/.ssh/known_hosts"
   : >"$HOME/.ssh/id_acage"; : >"$HOME/.ssh/id_acage.pub"
@@ -175,6 +179,7 @@ test_uninstall_removes_all_data() {
   assert_out "box"; assert_out "dev"
   [ ! -e "$POOL/vms/box" ] || fail "VM box not removed"
   [ ! -e "$POOL/vms/dev" ] || fail "VM dev not removed"
+  [ ! -e "$TMP/lvpool" ] || fail "the other backend's pool not removed"
   [ ! -e "$XDG_CONFIG_HOME/acage" ] || fail "settings not removed"
   [ ! -e "$XDG_CACHE_HOME/acage" ] || fail "image cache not removed"
   [ ! -e "$HOME/.ssh/id_acage" ] || fail "SSH key not removed"

@@ -48,25 +48,15 @@ qemu_sock_dir() {
 # QEMU option values separate fields with commas; a literal comma is doubled.
 qesc() { printf '%s' "${1//,/,,}"; }
 
-# qemu_firmware -> sets FW_CODE and FW_VARS to a matching UEFI code/vars pair.
+# qemu_firmware -> sets FW_CODE and FW_VARS. On x86 QEMU's own build comes
+# first, so a VM keeps the firmware its vars.fd was copied from.
 qemu_firmware() {
-  local pairs pair code vars
   if [ "$IMAGE_ARCH" = aarch64 ]; then
-    pairs="/usr/share/qemu/edk2-aarch64-code.fd:/usr/share/qemu/edk2-arm-vars.fd
-/usr/share/AAVMF/AAVMF_CODE.fd:/usr/share/AAVMF/AAVMF_VARS.fd
-/usr/share/edk2/aarch64/QEMU_CODE.fd:/usr/share/edk2/aarch64/QEMU_VARS.fd"
+    uefi_firmware "$UEFI_AARCH64"
   else
-    pairs="/usr/share/qemu/edk2-x86_64-code.fd:/usr/share/qemu/edk2-i386-vars.fd
-/usr/share/edk2/x64/OVMF_CODE.4m.fd:/usr/share/edk2/x64/OVMF_VARS.4m.fd
-/usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd
-/usr/share/OVMF/OVMF_CODE.fd:/usr/share/OVMF/OVMF_VARS.fd
-/usr/share/edk2/ovmf/OVMF_CODE.fd:/usr/share/edk2/ovmf/OVMF_VARS.fd"
+    uefi_firmware "/usr/share/qemu/edk2-x86_64-code.fd:/usr/share/qemu/edk2-i386-vars.fd
+$UEFI_X86_64"
   fi
-  while IFS= read -r pair; do
-    code=${pair%%:*}; vars=${pair#*:}
-    if [ -f "$code" ] && [ -f "$vars" ]; then FW_CODE=$code; FW_VARS=$vars; return 0; fi
-  done <<<"$pairs"
-  die "No UEFI firmware for $IMAGE_ARCH found (Debian: apt install ovmf; Arch: pacman -S edk2-ovmf)"
 }
 
 backend_exists() { [ -f "$(vm_dir "$1")/config" ]; }
@@ -222,12 +212,7 @@ backend_stop() {
   pid=$(qemu_pid "$1") || { log "$1 is not running"; return 0; }
   sock="$(qemu_sock_dir)/$1.monitor"
   if command -v nc >/dev/null && printf 'system_powerdown\n' | nc -U -w 1 "$sock" >/dev/null 2>&1; then
-    echo -n "Waiting for $1 to shut down" >&2
-    for n in $(seq 1 30); do
-      kill -0 "$pid" 2>/dev/null || { echo >&2; return 0; }
-      echo -n "." >&2; sleep 2
-    done
-    echo >&2
+    wait_stopped "$1" && return 0
     warn "$1 did not shut down cleanly; stopping QEMU"
   fi
   kill "$pid" 2>/dev/null || true
@@ -246,12 +231,16 @@ backend_delete() {
   rmdir "$(qemu_sock_dir)" 2>/dev/null || true
 }
 
+# backend_names -> the VMs on this backend, one per line.
+backend_names() {
+  local d
+  for d in "$POOL_DIR"/vms/*/; do [ ! -f "$d/config" ] || basename "$d"; done
+}
+
 backend_list() {
-  local d vm state
+  local vm state
   printf '%-20s %-10s %s\n' NAME STATE SSH
-  for d in "$POOL_DIR"/vms/*/; do
-    [ -f "$d/config" ] || continue
-    vm=$(basename "$d")
+  for vm in $(backend_names); do
     (
       qemu_load "$vm"
       if backend_running "$vm"; then state=running; else state=stopped; fi

@@ -73,7 +73,7 @@ EOF
 
 # cloud-config for the first boot, written to stdout.
 cloudinit_userdata() {
-  local key=$1 p h rule uid
+  local key=$1 h rule uid
   uid=$(id -u)
   # The package flags can switch off features that depend on a package. Say so,
   # once, before writing the seed (to stderr, so it never lands in the YAML).
@@ -266,12 +266,7 @@ EOF
   # scratch it needs npm, which a package flag can exclude.
   if [ "${GOLDEN:-0}" != 1 ] && cloudinit_has_package npm; then
     for h in $(harness_list); do
-      p=$(harness_npm_package "$h")
-      if harness_needs_scripts "$h"; then
-        echo "  - [npm, install, -g, \"$p\"]"
-      else
-        echo "  - [npm, install, -g, --ignore-scripts, \"$p\"]"
-      fi
+      echo "  - [npm, $(harness_npm_install "$h" | sed 's/ /, /g')]"
     done
   fi
   # Trim the boot on every later start (all security-neutral for a disposable
@@ -301,18 +296,14 @@ EOF
 # image is unique and runs its own first-boot config, and finally power off. No
 # accounts, keys or firewall here -- those are added per cage in golden mode.
 cloudinit_bake_userdata() {
-  local h p
+  local h
   cat <<EOF
 #cloud-config
 $(alpine_image_cloudinit_extra)
 packages:
 EOF
-  {
-    alpine_base_packages
-    alpine_doas_packages
-    echo nftables
-    for h in $(harness_list); do harness_packages "$h"; done
-  } | tr ' ' '\n' | awk 'NF && !seen[$0]++ {print "  - " $0}'
+  # Everything a cage could need, whatever the package flags say.
+  (NO_PACKAGES=0 SKIP_PACKAGES="" GUEST_DOAS=1 ALLOW_LAN=0; cloudinit_packages) | awk '{print "  - " $0}'
   # One shell block run under 'set -e', so the harness install must fully
   # succeed before the strip and power-off: a failed install aborts the block,
   # the VM stays up, and the bake surfaces as a timeout (never a silent, broken
@@ -325,12 +316,7 @@ runcmd:
     set -e
 EOF
   for h in $(harness_list); do
-    p=$(harness_npm_package "$h")
-    if harness_needs_scripts "$h"; then
-      echo "    npm install -g \"$p\" >/dev/ttyS0 2>&1"
-    else
-      echo "    npm install -g --ignore-scripts \"$p\" >/dev/ttyS0 2>&1"
-    fi
+    echo "    npm $(harness_npm_install "$h") >/dev/ttyS0 2>&1"
   done
   cat <<'EOF'
     rm -f /etc/ssh/ssh_host_*

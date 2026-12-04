@@ -35,6 +35,59 @@ libvirt_usable() {
 
 need() { command -v "$1" >/dev/null || die "$1 is required${2:+ ($2)}"; }
 
+# host_user -> your username here, lowercased: the default account name in a VM.
+host_user() { id -un | tr 'A-Z' 'a-z'; }
+
+# refuse_private_path PATH VERB -> dies if PATH (absolute, symlinks resolved)
+# is /, your home or a folder holding it, or a folder of credentials, so it is
+# never handed to the agent. VERB names the action in the message.
+refuse_private_path() {
+  local d=$1 home
+  home=$(cd "$HOME" && pwd -P)
+  [ "$d" != / ] || die "Refusing to $2 /"
+  case "$home/" in
+    "$d"/*) die "Refusing to $2 '$d': it is your home folder or contains it" ;;
+  esac
+  case "$d/" in
+    "$home"/.ssh/*|"$home"/.gnupg/*|"$home"/.aws/*|"$home"/.azure/*|"$home"/.kube/*|"$home"/.docker/*|"$home"/.password-store/*|"$home"/.config/gcloud/*)
+      die "Refusing to $2 '$d': it holds credentials" ;;
+  esac
+}
+
+# Plain (not secure boot) UEFI firmware, as code:vars pairs, for the layouts of
+# Arch, Debian/Ubuntu and Fedora; 4M builds first.
+UEFI_X86_64="/usr/share/edk2/x64/OVMF_CODE.4m.fd:/usr/share/edk2/x64/OVMF_VARS.4m.fd
+/usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd
+/usr/share/qemu/edk2-x86_64-code.fd:/usr/share/qemu/edk2-i386-vars.fd
+/usr/share/OVMF/OVMF_CODE.fd:/usr/share/OVMF/OVMF_VARS.fd
+/usr/share/edk2/ovmf/OVMF_CODE.fd:/usr/share/edk2/ovmf/OVMF_VARS.fd"
+UEFI_AARCH64="/usr/share/qemu/edk2-aarch64-code.fd:/usr/share/qemu/edk2-arm-vars.fd
+/usr/share/AAVMF/AAVMF_CODE.fd:/usr/share/AAVMF/AAVMF_VARS.fd
+/usr/share/edk2/aarch64/QEMU_CODE.fd:/usr/share/edk2/aarch64/QEMU_VARS.fd"
+
+# uefi_firmware PAIRS -> sets FW_CODE/FW_VARS to the first pair in PAIRS (one
+# per line) that is installed.
+uefi_firmware() {
+  local pair
+  while IFS= read -r pair; do
+    FW_CODE=${pair%%:*} FW_VARS=${pair#*:}
+    [ -f "$FW_CODE" ] && [ -f "$FW_VARS" ] && return 0
+  done <<<"$1"
+  die "No UEFI firmware for $IMAGE_ARCH found (Debian: apt install ovmf; Arch: pacman -S edk2-ovmf)"
+}
+
+# wait_stopped VM -> waits up to a minute for VM to power off; false if it didn't.
+wait_stopped() {
+  local n
+  echo -n "Waiting for $1 to shut down" >&2
+  for n in $(seq 1 30); do
+    backend_running "$1" || { echo >&2; return 0; }
+    echo -n "." >&2; sleep 2
+  done
+  echo >&2
+  return 1
+}
+
 # Host tool checks are collected so every missing one is reported at once, with
 # an install hint, instead of failing a command at a time. want() records a
 # missing tool (deduplicated); report_missing() prints them all and exits.

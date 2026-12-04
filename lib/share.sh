@@ -53,7 +53,7 @@ share_offer_delete() {
 # refuses folders that would hand the agent your home or your credentials.
 # A missing folder is only checked here; share_create makes it later.
 share_resolve() {
-  local d=${SHARE_DIR/#\~/$HOME} home rest=""
+  local d=${SHARE_DIR/#\~/$HOME} rest=""
   case "$d" in /*) ;; *) d="$PWD/$d" ;; esac
   while [ "$d" != / ] && [ "${d%/}" != "$d" ]; do d=${d%/}; done
   case "$d/" in */../*|*/./*) die "Use a plain path for the shared folder, without . or .." ;; esac
@@ -63,15 +63,7 @@ share_resolve() {
   d=$(cd "$d" && pwd -P)
   [ "$d" != / ] || [ -z "$rest" ] || d=""
   d="$d$rest"
-  home=$(cd "$HOME" && pwd -P)
-  [ "$d" != / ] || die "Refusing to share /"
-  case "$home/" in
-    "$d"/*) die "Refusing to share '$d': it is your home folder or contains it" ;;
-  esac
-  case "$d/" in
-    "$home"/.ssh/*|"$home"/.gnupg/*|"$home"/.aws/*|"$home"/.azure/*|"$home"/.kube/*|"$home"/.docker/*|"$home"/.password-store/*|"$home"/.config/gcloud/*)
-      die "Refusing to share '$d': it holds credentials" ;;
-  esac
+  refuse_private_path "$d" share
   [[ "$d" != *[$'\n\r']* ]] || die "Refusing a folder name with line breaks"
   SHARE_DIR=$d
 }

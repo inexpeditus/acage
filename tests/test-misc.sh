@@ -5,7 +5,7 @@
 test_domain_xml_without_share() {
   load_libs libvirt
   # Rendering only, so it also runs where no OVMF is installed.
-  lv_firmware() { LV_FW_CODE=/fw/code.fd LV_FW_VARS=/fw/vars.fd; }
+  lv_firmware() { FW_CODE=/fw/code.fd FW_VARS=/fw/vars.fd; }
   RAM_MB=3000 VCPUS=3
   OUT=$(lv_render_xml box /pool/box.qcow2)
   assert_out "<name>box</name>"
@@ -21,7 +21,7 @@ test_domain_xml_without_share() {
 
 test_domain_xml_with_share_escapes_the_path() {
   load_libs libvirt
-  lv_firmware() { LV_FW_CODE=/fw/code.fd LV_FW_VARS=/fw/vars.fd; }
+  lv_firmware() { FW_CODE=/fw/code.fd FW_VARS=/fw/vars.fd; }
   SHARE_DIR='/srv/a & <b> "c"'
   OUT=$(lv_render_xml box /pool/box.qcow2)
   assert_out '<source dir="/srv/a &amp; &lt;b&gt; &quot;c&quot;"/>'

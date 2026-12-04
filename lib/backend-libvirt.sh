@@ -80,24 +80,10 @@ backend_dns_server() {
 backend_exists() { virsh_ dominfo "$1" >/dev/null 2>&1; }
 backend_running() { [ "$(virsh_ domstate "$1" 2>/dev/null | head -1)" = running ]; }
 
-# lv_firmware -> sets LV_FW_CODE/LV_FW_VARS to a plain (non-secure-boot) OVMF
-# code/vars pair present on this host, to pin into the domain instead of
-# firmware="efi" auto-select (which trips virt-aa-helper on hosts that also
-# ship ovmf-amdsev; see share/domain.xml). Candidates cover Arch and Debian/
-# Ubuntu layouts, newest/4M builds first.
-lv_firmware() {
-  local pairs pair code vars
-  pairs="/usr/share/edk2/x64/OVMF_CODE.4m.fd:/usr/share/edk2/x64/OVMF_VARS.4m.fd
-/usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd
-/usr/share/qemu/edk2-x86_64-code.fd:/usr/share/qemu/edk2-i386-vars.fd
-/usr/share/OVMF/OVMF_CODE.fd:/usr/share/OVMF/OVMF_VARS.fd
-/usr/share/edk2/ovmf/OVMF_CODE.fd:/usr/share/edk2/ovmf/OVMF_VARS.fd"
-  while IFS= read -r pair; do
-    code=${pair%%:*}; vars=${pair#*:}
-    if [ -f "$code" ] && [ -f "$vars" ]; then LV_FW_CODE=$code; LV_FW_VARS=$vars; return 0; fi
-  done <<<"$pairs"
-  die "No UEFI firmware (OVMF) found for the libvirt backend (Debian: apt install ovmf; Arch: pacman -S edk2-ovmf)"
-}
+# lv_firmware -> sets FW_CODE/FW_VARS to the firmware pinned into the domain,
+# instead of firmware="efi" auto-select (which trips virt-aa-helper on hosts
+# that also ship ovmf-amdsev; see share/domain.xml).
+lv_firmware() { uefi_firmware "$UEFI_X86_64"; }
 
 # lv_render_xml VM DISK -> the domain XML for VM on stdout, from share/domain.xml
 # with this VM's name, memory, vCPUs, disk, firmware and (optional) shared folder.
@@ -105,7 +91,7 @@ lv_render_xml() {
   local vm=$1 disk=$2
   lv_firmware
   DISK=$disk VM=$vm RAM_KIB=$((RAM_MB * 1024)) VCPUS=$VCPUS SHARE=$SHARE_DIR SHARE_TAG=$SHARE_TAG \
-  OVMF_CODE=$LV_FW_CODE OVMF_VARS=$LV_FW_VARS perl -0pe '
+  OVMF_CODE=$FW_CODE OVMF_VARS=$FW_VARS perl -0pe '
     sub esc { my $s = shift; $s =~ s/&/&amp;/g; $s =~ s/</&lt;/g; $s =~ s/>/&gt;/g; $s =~ s/"/&quot;/g; $s }
     # Every pattern is anchored to the start of a line, so the header comment
     # is never touched.
@@ -186,16 +172,10 @@ backend_start() {
 }
 
 backend_stop() {
-  local n
   backend_exists "$1" || die "No VM named '$1'"
   backend_running "$1" || { log "$1 is not running"; return 0; }
   virsh_ shutdown "$1"
-  echo -n "Waiting for $1 to shut down" >&2
-  for n in $(seq 1 30); do
-    backend_running "$1" || { echo >&2; return 0; }
-    echo -n "." >&2; sleep 2
-  done
-  echo >&2
+  wait_stopped "$1" && return 0
   warn "$1 did not shut down cleanly; forcing it off"
   virsh_ destroy "$1"
 }
@@ -227,10 +207,17 @@ backend_delete() {
   fi
 }
 
+# backend_names -> the VMs acage made on this backend, one per line.
+backend_names() {
+  local vm
+  for vm in $(virsh_ list --all --name 2>/dev/null); do
+    [ "$(virsh_ desc "$vm" 2>/dev/null)" != "Created by acage" ] || echo "$vm"
+  done
+}
+
 backend_list() {
   local vm state disk alloc size out=""
-  for vm in $(virsh_ list --all --name 2>/dev/null); do
-    [ "$(virsh_ desc "$vm" 2>/dev/null)" = "Created by acage" ] || continue
+  for vm in $(backend_names); do
     state=$(virsh_ domstate "$vm" 2>/dev/null | head -1)
     disk=$(virsh_ domblklist "$vm" --details 2>/dev/null | awk '$3 == "vda" {print $4}')
     # The used size comes from libvirt, so listing never needs root to stat the

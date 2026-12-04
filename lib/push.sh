@@ -10,19 +10,11 @@
 # push_check PATH -> refuses paths that would hand the agent your home folder
 # or your credentials, and warns about files that look like secrets.
 push_check() {
-  local p=$1 d home secrets
+  local p=$1 d secrets
   [ -e "$p" ] || [ -L "$p" ] || die "No such file or folder: $p"
   [[ "$p" != *[$'\n\r']* ]] || die "Refusing a path with line breaks"
   if [ -d "$p" ] && [ ! -L "$p" ]; then d=$(cd "$p" && pwd -P); else d=$(cd "$(dirname "$p")" && pwd -P)/$(basename "$p"); fi
-  home=$(cd "$HOME" && pwd -P)
-  [ "$d" != / ] || die "Refusing to push /"
-  case "$home/" in
-    "$d"/*) die "Refusing to push '$d': it is your home folder or contains it" ;;
-  esac
-  case "$d/" in
-    "$home"/.ssh/*|"$home"/.gnupg/*|"$home"/.aws/*|"$home"/.azure/*|"$home"/.kube/*|"$home"/.docker/*|"$home"/.password-store/*|"$home"/.config/gcloud/*)
-      die "Refusing to push '$d': it holds credentials" ;;
-  esac
+  refuse_private_path "$d" push
   secrets=$(find "$p" \( -name '.env' -o -name '.env.*' -o -name 'id_rsa' -o -name 'id_ed25519' -o -name 'id_ecdsa' \
     -o -name '*.pem' -o -name '*.key' -o -name '.netrc' -o -name '.npmrc' \) -print 2>/dev/null | head -5)
   if [ -n "$secrets" ]; then

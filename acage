@@ -295,7 +295,7 @@ prompt_settings() {
   # Your account defaults to your host username without asking, to keep install
   # quick; --user overrides it. Set it here too so the doas/password prompts
   # below can name it.
-  [ "$USER_SET" = 1 ] || GUEST_USER=$(id -un | tr 'A-Z' 'a-z')
+  [ "$USER_SET" = 1 ] || GUEST_USER=$(host_user)
   echo "Settings (press Enter to keep each default):" >&2
   echo "  your account in the VM is '$GUEST_USER' (override with --user NAME)" >&2
   [ "$NAME_SET" = 1 ]    || ask VM "VM name" "$VM"
@@ -320,11 +320,39 @@ validate_settings() {
   is_uint "$VCPUS" && [ "$VCPUS" -le 64 ] || die "--vcpus must be a whole number from 1 to 64 (got '$VCPUS')"
   is_uint "$DISK_GB" && [ "$DISK_GB" -le 4096 ] || die "--disk must be a whole number of GB (got '$DISK_GB')"
   SSH_PUBKEY=${SSH_PUBKEY/#\~/$HOME}
-  GUEST_USER=${GUEST_USER:-$(id -un | tr 'A-Z' 'a-z')}
+  GUEST_USER=${GUEST_USER:-$(host_user)}
   harness_validate
   cloudinit_validate
   [ -z "$SHARE_DIR" ] || share_resolve
   pool_validate
+}
+
+# check_create_tools -> reports every host tool a create needs that is
+# missing, all at once, with an install hint.
+check_create_tools() {
+  want xorriso; want ssh-keygen; want curl; want gpg
+  [ "$ASK_PW" != 1 ] || want openssl
+  backend_check_deps
+}
+
+# create_prepare -> what every create does first: check the host tools and
+# the free space (a VM disk starts small but can grow to its full --disk
+# size), remember the pool and make sure the verified image is cached.
+create_prepare() {
+  check_create_tools
+  check_space "$DISK_GB" "a ${DISK_GB} GB VM disk"
+  check_space 1 "the Alpine image" "$IMAGE_CACHE"
+  pool_remember
+  cmd_image
+}
+
+# unattended_defaults AUTOSTART -> the settings quick and project cages use
+# instead of asking.
+unattended_defaults() {
+  QUICK=1; ASSUME_YES=1
+  [ "$HARNESS_SET" = 1 ]   || HARNESS=claude-code
+  [ "$AUTOSTART_SET" = 1 ] || AUTOSTART=$1
+  [ "$USER_SET" = 1 ]      || GUEST_USER=$(host_user)
 }
 
 cmd_image() {
@@ -384,21 +412,13 @@ cmd_bake() {
 # the agent with its harness running. Reuses a cached golden image, so a repeat
 # launch is quick, and re-attaches if the VM already exists.
 cmd_quick() {
-  ASSUME_YES=1; QUICK=1
-  [ "$HARNESS_SET" = 1 ]   || HARNESS=claude-code
-  [ "$AUTOSTART_SET" = 1 ] || AUTOSTART=1
-  [ "$USER_SET" = 1 ]      || GUEST_USER=$(id -un | tr 'A-Z' 'a-z')
-  [ "$NAME_SET" = 1 ]      || VM=quick
+  unattended_defaults 1
   check_name
   if backend_exists "$VM"; then
     log "'$VM' already exists; attaching to the '$AGENT_USER' account"
   else
     harness_validate
-    want xorriso; want ssh-keygen; want curl; want gpg; backend_check_deps
-    check_space "$DISK_GB" "a ${DISK_GB} GB VM disk"
-    check_space 1 "the Alpine image" "$IMAGE_CACHE"
-    pool_remember
-    cmd_image
+    create_prepare
     cmd_create || return 1
   fi
   WHO=agent
@@ -413,8 +433,7 @@ cmd_create() {
     interactive || die "--password needs a terminal to type the password in"
     ask_password GUEST_PW_HASH "Password for '$GUEST_USER' in the VM"
   fi
-  # -f: ssh-keygen otherwise edits the login user's file, whatever HOME says.
-  [ -f "$HOME/.ssh/known_hosts" ] && run ssh-keygen -R "$VM" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1 || true
+  forget_host_key "$VM"
 
   # Use a golden image if one is baked for this harness set: cages built from it
   # skip the apk + npm work (see 'acage bake').
@@ -476,7 +495,6 @@ cmd_paste() {
   if [ ! -t 2 ] && command -v notify-send >/dev/null; then
     trap '[ $? = 0 ] || notify-send acage "Pasting into $VM failed; run acage paste $VM in a terminal to see why"' EXIT
   fi
-  backend_running "$VM" || die "$VM isn't running"
   backend_locate "$VM"
   path=$(paste_image "$VM")
   [ -t 2 ] || ! command -v notify-send >/dev/null || notify-send acage "Pasted into $VM: $path"
@@ -554,7 +572,7 @@ purge_vm() {
   # sweeps any orphaned disk/seed files a half-finished delete left behind.
   backend_delete "$vm"
   remove_ssh_config_entry "$vm"
-  [ -f "$HOME/.ssh/known_hosts" ] && ssh-keygen -R "$vm" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1 || true
+  forget_host_key "$vm"
   local k
   for k in user share share_created backend project project_copied project_setup preview_port; do
     config_unset "${k}_$vm"
@@ -592,27 +610,23 @@ cmd_delete() {
   purge_vm "$VM"
 }
 
-# Lists VM names on the qemu backend (file-based, so no root and no prompt),
-# in a subshell so the current backend's functions and variables are untouched.
-# Used only to show them before an uninstall confirms.
-uninstall_qemu_vm_names() {
-  ( . "$LIB_DIR/backend-qemu.sh"; backend_init; pool_pick_default
-    backend_list 2>/dev/null | awk 'NR>1 && $1 ~ /^[a-z]/ {print $1}' )
+# in_backend NAME CMD... -> runs CMD with backend NAME loaded, in a subshell
+# so the current backend's functions and variables are untouched.
+in_backend() {
+  ( BACKEND=$1; shift
+    . "$LIB_DIR/backend-$BACKEND.sh"; backend_init; pool_pick_default; "$@" )
 }
 
-# Destroys every VM on BACKEND (the argument) and removes its pool, in a
-# subshell that sources that backend. Run for the backend the user did NOT
-# select, so 'acage uninstall' clears what the other backend made (quick
-# and project cages may be on either). VM teardown comes from the backend's
-# own list, so it works even when the acage config is already gone.
-uninstall_sweep_backend() {
-  local be=$1 vm
-  ( . "$LIB_DIR/backend-$be.sh"; backend_init; pool_pick_default
-    for vm in $(backend_list 2>/dev/null | awk 'NR>1 && $1 ~ /^[a-z]/ {print $1}'); do
-      valid_vm_name "$vm" && backend_delete "$vm" || true
-    done
-    [ ! -e "$POOL_DIR" ] || prun rm -rf "$POOL_DIR"
-    [ "$be" != qemu ] || run rm -rf "/tmp/acage-$(id -u)" )
+# uninstall_sweep -> destroys every VM on the loaded backend and removes its
+# pool. The VMs come from the backend itself, so ones the settings don't
+# know about (or made on the other backend) go too.
+uninstall_sweep() {
+  local vm
+  for vm in $(backend_names 2>/dev/null); do
+    valid_vm_name "$vm" && backend_delete "$vm" || true
+  done
+  [ ! -e "$POOL_DIR" ] || prun rm -rf "$POOL_DIR"
+  [ "$BACKEND" != qemu ] || run rm -rf "/tmp/acage-$(id -u)"
 }
 
 # Removes everything acage put on this computer: every VM on both backends, the
@@ -622,8 +636,8 @@ cmd_uninstall() {
   local vms vm key=$HOME/.ssh/id_acage other=qemu qvms=""
   [ "$BACKEND" = qemu ] && other=libvirt
   vms=$(acage_vm_names)
-  # The other backend is swept too; for qemu we can list its VMs cheaply.
-  [ "$other" = qemu ] && qvms=$(uninstall_qemu_vm_names)
+  # The other backend is swept too; qemu's VMs can be listed without sudo.
+  [ "$other" = qemu ] && qvms=$(in_backend qemu backend_names)
   {
     echo "This removes everything acage set up on this computer:"
     [ -z "$vms" ]  || { echo "  - these VMs on the $BACKEND backend, and their disks:"; echo "$vms" | sed 's/^/        /'; }
@@ -641,11 +655,9 @@ cmd_uninstall() {
     valid_vm_name "$vm" || { warn "skipping unexpected VM name '$vm'"; continue; }
     purge_vm "$vm"
   done
-  prun rm -rf "$POOL_DIR"
-  [ "$BACKEND" != qemu ] || run rm -rf "/tmp/acage-$(id -u)"
-  # Sweep the other backend's VMs and pool (after the confirmation, so any sudo
-  # it needs comes only once the user has agreed).
-  uninstall_sweep_backend "$other"
+  uninstall_sweep
+  # After the confirmation, so any sudo it needs comes only once you've agreed.
+  in_backend "$other" uninstall_sweep
   run rm -f "$key" "$key.pub"
   run rm -rf "$(dirname "$IMAGE_CACHE")"
   run rm -rf "$(dirname "$CONFIG_FILE")"   # last: purge_vm above reads/writes it
@@ -662,20 +674,11 @@ case "$cmd" in
   create)
     prompt_settings
     validate_settings
-    # Check every host tool up front and report all that are missing at once,
-    # with an install hint.
-    want xorriso; want ssh-keygen; want curl; want gpg
-    [ "$ASK_PW" != 1 ] || want openssl
-    backend_check_deps
-    # A VM disk starts small but can grow to its full --disk size.
-    check_space "$DISK_GB" "a ${DISK_GB} GB VM disk"
-    check_space 1 "the Alpine image" "$IMAGE_CACHE"
-    pool_remember
-    cmd_image     # ensure the verified image is cached (reuses it if present)
+    create_prepare
     cmd_create ;;
   bake)
     harness_validate
-    want xorriso; want curl; want gpg; backend_check_deps
+    check_create_tools
     check_space 1 "the Alpine image" "$IMAGE_CACHE"
     cmd_bake ;;
   quick) cmd_quick ;;

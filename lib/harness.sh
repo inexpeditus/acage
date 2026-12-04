@@ -33,6 +33,13 @@ harness_npm_package() {
 # install scripts; the others ship ready-to-run files.
 harness_needs_scripts() { [ "$1" = claude-code ]; }
 
+# harness_npm_install H -> the arguments for 'npm' that install H, as words.
+harness_npm_install() {
+  local f=""
+  harness_needs_scripts "$1" || f="--ignore-scripts "
+  echo "install -g $f\"$(harness_npm_package "$1")\""
+}
+
 harness_command() {
   case "$1" in
     pi) echo pi ;;

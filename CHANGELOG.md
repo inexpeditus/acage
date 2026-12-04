@@ -140,6 +140,8 @@ change behaviour.
 
 ### Fixed
 
+- `acage uninstall` removes the other backend's pool from where that backend
+  keeps it, instead of looking in the selected backend's saved place.
 - A cage whose first boot was interrupted can be used again: `attach`, `ssh`,
   `tmux`, `pull` and project mode always log in with acage's key, instead of
   relying on the `~/.ssh/config` entry written at the end of first boot.
