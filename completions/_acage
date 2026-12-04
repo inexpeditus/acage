@@ -42,7 +42,6 @@ _arguments -C \
   '--backend[Backend to use]:backend:(libvirt qemu)' \
   '--pool-dir[Where images and disks are kept]:dir:_files -/' \
   '(-y --yes)'{-y,--yes}'[Do not ask for confirmations]' \
-  '(-n --dry-run)'{-n,--dry-run}'[Print what would change]' \
   '(-v --verbose)'{-v,--verbose}'[Print each command as it runs]' \
   '1: :->cmd' \
   '*:: :->args'

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The acage command line: help, argument checks, dry runs, delete and list.
+# The acage command line: help, argument checks, delete and list.
 
 test_help_and_version() {
   acage_run --help; assert_rc 0; assert_out "Usage: acage <command>"
@@ -34,7 +34,7 @@ test_rejects_bad_numbers() {
   local a
   for a in "--ram abc" "--ram 100" "--ram a[\$(id)]" "--vcpus 0" "--vcpus 65" "--disk 10G" "--disk 0"; do
     # shellcheck disable=SC2086
-    acage_run create box --user roy --pool-dir "$POOL" -n $a
+    acage_run create box --user roy --pool-dir "$POOL" $a
     assert_rc 1
     assert_out "must be a whole number"
   done
@@ -43,19 +43,19 @@ test_rejects_bad_numbers() {
 test_rejects_bad_vm_names() {
   local n
   for n in 123 Box box- a_b "$(printf 'a%.0s' {1..64})"; do
-    acage_run create --name "$n" --user roy --pool-dir "$POOL" -n
+    acage_run create --name "$n" --user roy --pool-dir "$POOL"
     assert_rc 1
     assert_out "Invalid VM name"
   done
 }
 
 test_rejects_bad_guest_users() {
-  acage_run create box --user root --pool-dir "$POOL" -n; assert_rc 1; assert_out "not root"
-  acage_run create box --user Roy --pool-dir "$POOL" -n; assert_rc 1; assert_out "Invalid guest user"
+  acage_run create box --user root --pool-dir "$POOL"; assert_rc 1; assert_out "not root"
+  acage_run create box --user Roy --pool-dir "$POOL"; assert_rc 1; assert_out "Invalid guest user"
 }
 
 test_rejects_unknown_harness() {
-  acage_run create box --user roy --harness pi,cursor --pool-dir "$POOL" -n
+  acage_run create box --user roy --harness pi,cursor --pool-dir "$POOL"
   assert_rc 1; assert_out "Unknown harness 'cursor'"
 }
 
@@ -69,44 +69,13 @@ test_commands_that_need_a_name() {
   acage_run paste; assert_rc 1; assert_out "Which VM? acage paste NAME"
 }
 
-test_dry_run_libvirt_changes_nothing() {
-  acage_run create box --user roy --pool-dir "$POOL" --disk 1 -n
-  assert_rc 0
-  assert_out "[dry-run] sudo virsh -c qemu:///system define"
-  assert_out "#cloud-config"
-  [ ! -e "$POOL" ] || fail "dry run created $POOL"
-  [ ! -e "$HOME/.ssh" ] || fail "dry run created ~/.ssh"
-  [ ! -e "$XDG_CONFIG_HOME/acage" ] || fail "dry run saved settings"
-}
-
-test_dry_run_qemu_command_line() {
-  acage_run create box --user roy --backend qemu --pool-dir "$POOL" --disk 1 -n
-  assert_rc 0
-  assert_out "[dry-run] qemu-system-"
-  assert_out "-accel kvm"
-  # SSH forwarded from a free port on 127.0.0.1 only (2222 or the next free one).
-  [[ "$OUT" =~ hostfwd=tcp:127\.0\.0\.1:2[23][0-9][0-9]-:22 ]] || fail "no localhost-only SSH forward in: $OUT"
-  assert_out "-nodefaults"
-  assert_not_out "-virtfs"
-}
-
-test_dry_run_qemu_with_share_uses_9p() {
-  mkdir "$TMP/proj"
-  acage_run create box --user roy --backend qemu --pool-dir "$POOL" --disk 1 --share "$TMP/proj" -n -y
-  assert_rc 0
-  assert_out "-virtfs local,path=$TMP/proj,mount_tag=acage,security_model=none"
-  assert_out "!! Shared folder: $TMP/proj"
-}
-
 test_share_needs_confirmation_without_a_terminal() {
-  mkdir "$TMP/proj"
-  acage_run create box --user roy --pool-dir "$POOL" --disk 1 --share "$TMP/proj" -n
-  assert_rc 1; assert_out "Sharing a folder needs confirmation"
-}
-
-test_not_enough_space_stops_early() {
-  acage_run create box --user roy --pool-dir "$POOL" --disk 4096 -n
-  assert_rc 1; assert_out "Not enough disk space for a 4096 GB VM disk"
+  load_libs
+  SHARE_DIR=$TMP/proj
+  assert_fails "Sharing a folder needs confirmation" share_confirm
+  ASSUME_YES=1
+  OUT=$(share_confirm 2>&1)
+  assert_out "!! Shared folder: $TMP/proj"
 }
 
 # A fake stopped VM for the qemu backend.
@@ -190,18 +159,6 @@ test_uninstall_needs_confirmation() {
   assert_rc 1; assert_out "Uninstalling needs confirmation"
 }
 
-test_uninstall_dry_run_changes_nothing() {
-  fake_qemu_vm box
-  mkdir -p "$XDG_CONFIG_HOME/acage"
-  printf 'user_box=roy\n' >"$XDG_CONFIG_HOME/acage/config"
-  cp "$XDG_CONFIG_HOME/acage/config" "$TMP/orig"
-  stub pacman 'exit 1'
-  acage_run uninstall --backend qemu --pool-dir "$POOL" -n -y
-  assert_rc 0; assert_out "removes everything acage set up"
-  [ -d "$POOL/vms/box" ] || fail "dry run removed the VM"
-  cmp -s "$XDG_CONFIG_HOME/acage/config" "$TMP/orig" || fail "dry run changed the config"
-}
-
 test_uninstall_removes_all_data_and_prints_package_hint() {
   fake_qemu_vm box
   fake_qemu_vm dev
@@ -249,15 +206,8 @@ test_attach_and_ssh_flags() {
   acage_run ssh box --agent --backend qemu --pool-dir "$POOL" -- true
   assert_rc 1; assert_out "'box' is not running"
   # For create, --user still takes a name.
-  acage_run create box --user agent --pool-dir "$POOL" -n
+  acage_run create box --user agent --pool-dir "$POOL"
   assert_rc 1; assert_out "is the agent's account"
-}
-
-test_firewall_is_on_unless_allow_lan() {
-  acage_run create box --user roy --pool-dir "$POOL" --disk 1 -n
-  assert_rc 0; assert_out "path: /etc/nftables.nft"
-  acage_run create box --user roy --pool-dir "$POOL" --disk 1 --allow-lan -n
-  assert_rc 0; assert_not_out "nftables"
 }
 
 test_start_unknown_vm() {
@@ -266,12 +216,10 @@ test_start_unknown_vm() {
 }
 
 test_quick_defaults() {
-  # One-liner with no name: defaults to the VM name 'quick', the qemu backend
-  # (SSH on localhost), the claude-code harness and autostart.
-  acage_run quick --pool-dir "$POOL" --disk 1 -n
-  assert_rc 0
-  assert_out "vms/quick"
-  assert_out "127.0.0.1"
-  assert_out '[npm, install, -g, "@anthropic-ai/claude-code"]'
-  assert_out "command -v claude >/dev/null 2>&1 && claude"
+  # With no name, quick means the VM 'quick', here on the qemu backend
+  # because the stand-in virsh makes libvirt unusable.
+  fake_qemu_vm quick
+  acage_run quick --pool-dir "$POOL"
+  assert_out "libvirt isn't usable here"
+  assert_out "'quick' already exists; attaching to the 'agent' account"
 }

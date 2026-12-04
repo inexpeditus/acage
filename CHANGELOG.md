@@ -96,6 +96,11 @@ change behaviour.
   skips the duplicate-address ARP probe that only times out on a NAT and IPv6
   DHCP is dropped, and OpenRC starts services in parallel.
 
+### Removed
+
+- `-n`/`--dry-run`. It had to be handled in almost every function, and the
+  tests that used it now test those functions directly.
+
 ### Security
 
 - Golden images (`acage bake`) are versioned: one made from another Alpine image

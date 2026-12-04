@@ -83,7 +83,6 @@ pool_validate() {
 
 # pool_remember -> saves POOL_DIR as the default for later commands.
 pool_remember() {
-  dry && return 0
   [ "$(config_get "pool_dir_$BACKEND")" != "$POOL_DIR" ] || return 0
   config_set "pool_dir_$BACKEND" "$POOL_DIR"
   log "Keeping VM disks in $POOL_DIR (saved in $CONFIG_FILE for later commands)"

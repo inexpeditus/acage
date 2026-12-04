@@ -47,7 +47,6 @@ AGENT_MD=""
 NO_PACKAGES=0
 SKIP_PACKAGES=""
 SSH_PUBKEY=""
-DRY_RUN=${DRY_RUN:-0}
 VERBOSE=${VERBOSE:-0}
 ASSUME_YES=0
 NO_WAIT=0
@@ -161,7 +160,6 @@ General options:
                     qemu ~/.local/share/acage
   -y, --yes         Don't ask for confirmations (image key fingerprint,
                     shared-folder warning, delete)
-  -n, --dry-run     Print what would change instead of changing it
   -v, --verbose     Print each command acage runs as it installs or boots
   -h, --help        Show this help
   --version         Show the version
@@ -205,7 +203,6 @@ while [ $# -gt 0 ]; do
     --no-autostart) AUTOSTART=0; AUTOSTART_SET=1; shift ;;
     --no-wait) NO_WAIT=1; shift ;;
     --no-attach) NO_ATTACH=1; shift ;;
-    -n|--dry-run) DRY_RUN=1; shift ;;
     -v|--verbose) VERBOSE=1; shift ;;
     -y|--yes) ASSUME_YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -362,11 +359,6 @@ cmd_bake() {
   golden=$(alpine_golden_name "$IMAGE_ARCH" "$HARNESS")
   [ -n "$golden" ] || die "No base image is cached"
   BAKE=1
-  if dry; then
-    backend_create "$tmpvm"
-    echo "(dry-run) would wait for the bake VM to power off, then flatten its disk to $golden" >&2
-    return 0
-  fi
   log "Baking a golden image for harness '$HARNESS' (provisions once; a few minutes)"
   backend_create "$tmpvm"
   echo -n "Installing packages, then powering off" >&2
@@ -403,16 +395,13 @@ cmd_quick() {
     log "'$VM' already exists; attaching to the '$AGENT_USER' account"
   else
     harness_validate
-    if ! dry; then
-      want xorriso; want ssh-keygen; want curl; want gpg; backend_check_deps
-    fi
+    want xorriso; want ssh-keygen; want curl; want gpg; backend_check_deps
     check_space "$DISK_GB" "a ${DISK_GB} GB VM disk"
     check_space 1 "the Alpine image" "$IMAGE_CACHE"
     pool_remember
     cmd_image
     cmd_create || return 1
   fi
-  dry && return 0
   WHO=agent
   cmd_attach
 }
@@ -443,18 +432,11 @@ cmd_create() {
   backend_create "$VM"
   # Remembered so 'acage attach' knows your account and 'acage delete' the
   # share, and so later commands find the VM on the backend it was made on.
-  if ! dry; then
-    config_set "user_$VM" "$GUEST_USER"
-    config_set "backend_$VM" "$BACKEND"
-    [ -z "$SHARE_DIR" ] || config_set "share_$VM" "$SHARE_DIR"
-    [ "$SHARE_CREATED" != 1 ] || config_set "share_created_$VM" 1
-  fi
+  config_set "user_$VM" "$GUEST_USER"
+  config_set "backend_$VM" "$BACKEND"
+  [ -z "$SHARE_DIR" ] || config_set "share_$VM" "$SHARE_DIR"
+  [ "$SHARE_CREATED" != 1 ] || config_set "share_created_$VM" 1
 
-  if dry; then
-    echo "(dry-run) would then wait for first boot, add an SSH config entry, and offer" >&2
-    echo "(dry-run) to store API keys, make a deploy key and connect." >&2
-    return 0
-  fi
   if [ "$NO_WAIT" = 1 ]; then
     image_next_steps
     return 0
@@ -498,7 +480,7 @@ cmd_paste() {
   backend_running "$VM" || die "$VM isn't running"
   backend_locate "$VM"
   path=$(paste_image "$VM")
-  [ -t 2 ] || ! command -v notify-send >/dev/null || dry || notify-send acage "Pasted into $VM: $path"
+  [ -t 2 ] || ! command -v notify-send >/dev/null || notify-send acage "Pasted into $VM: $path"
   [ -z "$path" ] || printf '%s\n' "$path"
 }
 
@@ -572,14 +554,12 @@ purge_vm() {
   # Always call backend_delete: it removes the VM when it exists, and otherwise
   # sweeps any orphaned disk/seed files a half-finished delete left behind.
   backend_delete "$vm"
-  if ! dry; then
-    remove_ssh_config_entry "$vm"
-    [ -f "$HOME/.ssh/known_hosts" ] && ssh-keygen -R "$vm" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1 || true
-    local k
-    for k in user share share_created backend project project_copied project_setup preview_port; do
-      config_unset "${k}_$vm"
-    done
-  fi
+  remove_ssh_config_entry "$vm"
+  [ -f "$HOME/.ssh/known_hosts" ] && ssh-keygen -R "$vm" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1 || true
+  local k
+  for k in user share share_created backend project project_copied project_setup preview_port; do
+    config_unset "${k}_$vm"
+  done
   log "Deleted $vm"
   [ -z "$share" ] || share_offer_delete "$share" "$created"
 }
@@ -724,19 +704,17 @@ need_name() { [ "$NAME_SET" = 1 ] || die "Which VM? acage $cmd NAME"; check_name
 
 case "$cmd" in
   image)
-    dry || { want curl; want gpg; report_missing; }
+    want curl; want gpg; report_missing
     check_space 1 "the Alpine image" "$IMAGE_CACHE"
     cmd_image ;;
   create)
     prompt_settings
     validate_settings
     # Check every host tool up front and report all that are missing at once,
-    # with an install hint. A dry run skips this (it changes nothing anyway).
-    if ! dry; then
-      want xorriso; want ssh-keygen; want curl; want gpg
-      [ "$ASK_PW" != 1 ] || want openssl
-      backend_check_deps
-    fi
+    # with an install hint.
+    want xorriso; want ssh-keygen; want curl; want gpg
+    [ "$ASK_PW" != 1 ] || want openssl
+    backend_check_deps
     # A VM disk starts small but can grow to its full --disk size.
     check_space "$DISK_GB" "a ${DISK_GB} GB VM disk"
     check_space 1 "the Alpine image" "$IMAGE_CACHE"
@@ -745,7 +723,7 @@ case "$cmd" in
     cmd_create ;;
   bake)
     harness_validate
-    if ! dry; then want xorriso; want curl; want gpg; backend_check_deps; fi
+    want xorriso; want curl; want gpg; backend_check_deps
     check_space 1 "the Alpine image" "$IMAGE_CACHE"
     cmd_bake ;;
   quick) cmd_quick ;;

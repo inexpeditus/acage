@@ -163,12 +163,6 @@ alpine_prune_cache() {
 # can't be reached or offers nothing newer. The cache is $IMAGE_CACHE, owned by you (no sudo).
 alpine_image_ensure() {
   local arch=$1 tmp name cached want got rc=0
-  if dry; then
-    run curl -fsSL "$ALPINE_MIRROR/latest-stable/releases/cloud/ (pick the newest generic_alpine-*-$arch-uefi-cloudinit-r*.qcow2)"
-    echo "(dry-run) would reuse it from $IMAGE_CACHE if already there, else download and verify it" >&2
-    echo "$IMAGE_CACHE/generic_alpine-<latest>-$arch-uefi-cloudinit-r0.qcow2"
-    return
-  fi
   need curl; need gpg
   mkdir -p "$IMAGE_CACHE"
   tmp=$IMG_TMP

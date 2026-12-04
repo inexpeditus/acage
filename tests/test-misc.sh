@@ -4,9 +4,9 @@
 
 test_domain_xml_without_share() {
   load_libs libvirt
-  # DRY_RUN so lv_firmware yields a placeholder on hosts/CI without OVMF
-  # installed; this test exercises the rendering, not firmware discovery.
-  DRY_RUN=1 RAM_MB=3000 VCPUS=3
+  # Rendering only, so it also runs where no OVMF is installed.
+  lv_firmware() { LV_FW_CODE=/fw/code.fd LV_FW_VARS=/fw/vars.fd; }
+  RAM_MB=3000 VCPUS=3
   OUT=$(lv_render_xml box /pool/box.qcow2)
   assert_out "<name>box</name>"
   assert_out '<memory unit="KiB">3072000</memory>'
@@ -21,7 +21,8 @@ test_domain_xml_without_share() {
 
 test_domain_xml_with_share_escapes_the_path() {
   load_libs libvirt
-  DRY_RUN=1 SHARE_DIR='/srv/a & <b> "c"'
+  lv_firmware() { LV_FW_CODE=/fw/code.fd LV_FW_VARS=/fw/vars.fd; }
+  SHARE_DIR='/srv/a & <b> "c"'
   OUT=$(lv_render_xml box /pool/box.qcow2)
   assert_out '<source dir="/srv/a &amp; &lt;b&gt; &quot;c&quot;"/>'
   assert_out '<target dir="acage"/>'
@@ -64,12 +65,12 @@ test_report_missing_lists_everything_at_once() {
 
 test_verbose_echoes_commands_before_running_them() {
   load_libs
-  DRY_RUN=0 VERBOSE=1
+  VERBOSE=1
   OUT=$( (run echo hi) 2>&1 )
   OUT=$(printf '%s' "$OUT" | sed 's/\x1b\[[0-9;]*m//g')
   assert_out "[run] echo hi"   # printed
   assert_out "hi"              # and executed
-  DRY_RUN=0 VERBOSE=0
+  VERBOSE=0
   OUT=$( (run echo hi) 2>&1 )
   assert_not_out "[run]"       # quiet without --verbose
 }
@@ -177,4 +178,21 @@ test_ssh_uses_acage_key_without_config_entry() {
   assert_out "IdentitiesOnly=yes"
   assert_out "HostKeyAlias=box"
   [ ! -e "$HOME/.ssh/config" ] || fail "an SSH config entry was written"
+}
+
+test_qemu_command_line() {
+  load_libs qemu
+  FW_CODE=/fw/code.fd FW_VARS=/fw/vars.fd
+  C_RAM_MB=2048 C_VCPUS=2 C_SSH_PORT=2222 C_SHARE_DIR=""
+  qemu_args box
+  OUT="${QEMU_ARGS[*]}"
+  assert_out "-accel kvm"
+  assert_out "-nodefaults"
+  assert_out "hostfwd=tcp:127.0.0.1:2222-:22"   # SSH on localhost only
+  assert_not_out "-virtfs"
+  mkdir "$TMP/proj"
+  C_SHARE_DIR=$TMP/proj
+  qemu_args box
+  OUT="${QEMU_ARGS[*]}"
+  assert_out "-virtfs local,path=$TMP/proj,mount_tag=acage,security_model=none"
 }

@@ -17,7 +17,6 @@ share_create() {
   if interactive && [ "$ASSUME_YES" != 1 ]; then
     yesno "'$d' doesn't exist. Create it?" y || die "Not sharing; nothing was created"
   fi
-  if dry; then run mkdir -p "$d"; return 0; fi
   SHARE_CREATED=1
   mkdir -p "$d" 2>/dev/null && return 0
   log "Creating $d (needs sudo)"
@@ -32,7 +31,7 @@ share_offer_delete() {
   local dir=$1 created=$2 n parent
   [ -d "$dir" ] || return 0
   n=$(find "$dir" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')
-  if [ "$created" != 1 ] || [ "$ASSUME_YES" = 1 ] || ! interactive || dry; then
+  if [ "$created" != 1 ] || [ "$ASSUME_YES" = 1 ] || ! interactive; then
     log "Kept the shared folder $dir ($n files and folders)"
     return 0
   fi

@@ -12,14 +12,15 @@ setup() {
   POOL=$TMP/pool
   STUBS=$TMP/bin
   mkdir -p "$STUBS"
-  # Stand-ins: no VM ever "exists", sudo is never used for real, and the
-  # QEMU tools succeed without doing anything.
+  # Stand-ins: no VM ever "exists", sudo is never used for real, the QEMU
+  # tools succeed without doing anything, and nothing is downloaded.
   stub virsh 'exit 1'
   stub sudo 'exit 1'
   stub qemu-img 'exit 0'
   stub qemu-system-x86_64 'exit 0'
   stub qemu-system-aarch64 'exit 0'
   stub virtiofsd 'exit 0'
+  stub curl 'exit 22'
   export PATH="$STUBS:$PATH"
   cd "$TMP" || exit 1
 }
@@ -73,7 +74,7 @@ assert_fails() {
 # load_libs [BACKEND] -> sources lib/ with the defaults acage would set.
 load_libs() {
   VM=box GUEST_USER=roy GUEST_DOAS=1 GUEST_PW_HASH="" HARNESS=pi SHARE_DIR="" SHARE_CREATED=0 ALLOW_LAN=0 WHO=""
-  RAM_MB=2048 VCPUS=2 DISK_GB=10 SSH_PUBKEY="" DRY_RUN=0 ASSUME_YES=0
+  RAM_MB=2048 VCPUS=2 DISK_GB=10 SSH_PUBKEY="" ASSUME_YES=0
   BACKEND=${1:-libvirt} DATA_DIR=$ROOT/share POOL_DIR=$POOL
   local f
   for f in common pool alpine harness share cloudinit image provision push project "backend-$BACKEND"; do

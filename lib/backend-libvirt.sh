@@ -46,13 +46,10 @@ lv_virsh_prefix() {
 virsh_() {
   local sudo=""
   [ "$(lv_virsh_prefix)" = sudo ] && sudo=sudo
+  # Queries aren't echoed by --verbose; only commands that change something are.
   case "$1" in
     dominfo|domstate|domblklist|domifaddr|dumpxml|net-dumpxml|desc|pool-info|pool-list|list|domstats)
-      if dry; then
-        command -v virsh >/dev/null && ${sudo:+sudo -n} virsh -c "$URI" "$@" 2>/dev/null
-      else
-        ${sudo:+sudo} virsh -c "$URI" "$@"
-      fi ;;
+      ${sudo:+sudo} virsh -c "$URI" "$@" ;;
     *) run ${sudo:+sudo} virsh -c "$URI" "$@" ;;
   esac
 }
@@ -99,7 +96,6 @@ lv_firmware() {
     code=${pair%%:*}; vars=${pair#*:}
     if [ -f "$code" ] && [ -f "$vars" ]; then LV_FW_CODE=$code; LV_FW_VARS=$vars; return 0; fi
   done <<<"$pairs"
-  dry && { LV_FW_CODE="<ovmf-code.fd>"; LV_FW_VARS="<ovmf-vars.fd>"; return 0; }
   die "No UEFI firmware (OVMF) found for the libvirt backend (Debian: apt install ovmf; Arch: pacman -S edk2-ovmf)"
 }
 
@@ -135,7 +131,7 @@ backend_create() {
   local vm=$1 disk seed tmp
   disk=$(lv_disk "$vm"); seed=$(lv_seed "$vm")
   pool_ensure
-  if ! dry && pool_exists "$disk"; then die "$disk already exists"; fi
+  if pool_exists "$disk"; then die "$disk already exists"; fi
 
   image_prepare_disk "$disk"
   image_make_seed "$seed"
@@ -148,11 +144,7 @@ backend_create() {
   log "Attaching the first-boot seed and starting"
   virsh_ change-media "$vm" sda "$seed" --insert --config
   virsh_ start "$vm"
-  if dry; then
-    echo "(dry-run) rendered domain XML: $tmp/domain.xml (review it; nothing was defined)" >&2
-  else
-    rm -rf "$tmp"
-  fi
+  rm -rf "$tmp"
 }
 
 # backend_wait VM -> sets SSH_HOST/SSH_PORT once the VM has an IP and port 22 answers.
@@ -198,7 +190,6 @@ backend_stop() {
   backend_exists "$1" || die "No VM named '$1'"
   backend_running "$1" || { log "$1 is not running"; return 0; }
   virsh_ shutdown "$1"
-  dry && return 0
   echo -n "Waiting for $1 to shut down" >&2
   for n in $(seq 1 30); do
     backend_running "$1" || { echo >&2; return 0; }
@@ -230,7 +221,7 @@ backend_delete() {
     # done but the root-owned files removed). Sweep exactly those, so a later
     # 'create' is not blocked by an orphan and 'delete' can finish its cleanup.
     for f in "$(lv_disk "$vm")" "$(lv_seed "$vm")"; do
-      dry || pool_exists "$f" || continue
+      pool_exists "$f" || continue
       prun rm -f "$f"
     done
   fi

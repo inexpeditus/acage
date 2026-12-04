@@ -38,13 +38,9 @@ image_confirm_key() {
 image_pubkey_file() {
   local pub=${SSH_PUBKEY:-$HOME/.ssh/id_acage.pub}
   if [ ! -f "$pub" ] && [ -z "$SSH_PUBKEY" ]; then
-    if dry; then
-      run ssh-keygen -t ed25519 -f "${pub%.pub}" -C acage -N ""
-    else
-      mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
-      ssh-keygen -q -t ed25519 -f "${pub%.pub}" -C acage -N "" </dev/null >/dev/null
-      log "Generated SSH key ${pub%.pub}"
-    fi
+    mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
+    ssh-keygen -q -t ed25519 -f "${pub%.pub}" -C acage -N "" </dev/null >/dev/null
+    log "Generated SSH key ${pub%.pub}"
   fi
   echo "$pub"
 }
@@ -66,18 +62,16 @@ image_prepare_disk() {
   else
     img=$(alpine_cached_image "$IMAGE_ARCH")
   fi
-  if ! dry; then
-    if [ -z "$img" ] || [ ! -f "$img" ]; then
-      if [ "${GOLDEN:-0}" = 1 ]; then
-        die "No golden image is cached for this harness set (run 'acage bake' first)"
-      fi
-      die "No Alpine image is cached (run 'acage image' first)"
+  if [ -z "$img" ] || [ ! -f "$img" ]; then
+    if [ "${GOLDEN:-0}" = 1 ]; then
+      die "No golden image is cached for this harness set (run 'acage bake' first)"
     fi
-    if [ "${BAKE:-0}" != 1 ]; then
-      vsize=$(qemu-img info --output=json "$img" | sed -n 's/.*"virtual-size": *\([0-9]*\).*/\1/p' | head -1)
-      if [ -n "$vsize" ] && [ "$vsize" -gt $((DISK_GB * 1073741824)) ]; then
-        die "--disk ${DISK_GB} GB is smaller than the image ($((vsize / 1073741824)) GB); use a larger size"
-      fi
+    die "No Alpine image is cached (run 'acage image' first)"
+  fi
+  if [ "${BAKE:-0}" != 1 ]; then
+    vsize=$(qemu-img info --output=json "$img" | sed -n 's/.*"virtual-size": *\([0-9]*\).*/\1/p' | head -1)
+    if [ -n "$vsize" ] && [ "$vsize" -gt $((DISK_GB * 1073741824)) ]; then
+      die "--disk ${DISK_GB} GB is smaller than the image ($((vsize / 1073741824)) GB); use a larger size"
     fi
   fi
   if [ "${DISK_OVERLAY:-0}" = 1 ]; then
@@ -131,11 +125,6 @@ image_make_seed() {
   local dest=$1 pub key tmp
   # Bake seed: no accounts or keys, just the package/strip/poweroff config.
   if [ "${BAKE:-0}" = 1 ]; then
-    if dry; then
-      echo "(dry-run) bake config that would go into $dest:" >&2
-      cloudinit_bake_userdata | sed 's/^/    | /' >&2
-      run make_iso "<seed dir>" "$dest"; return
-    fi
     tmp=$(mktemp -d); mkdir "$tmp/seed"
     cloudinit_bake_userdata >"$tmp/seed/user-data"
     printf 'instance-id: %s-%s\nlocal-hostname: %s\n' "$VM" "$(date +%s)" "$VM" >"$tmp/seed/meta-data"
@@ -145,13 +134,6 @@ image_make_seed() {
     return
   fi
   pub=$(image_pubkey_file)
-  if dry; then
-    key="$(cat "$pub" 2>/dev/null || echo "ssh-ed25519 AAAA...your-public-key")"
-    echo "(dry-run) first-boot config that would go into $dest:" >&2
-    cloudinit_userdata "$key" | sed 's/^/    | /' >&2
-    run make_iso "<seed dir>" "$dest"
-    return
-  fi
   [ -f "$pub" ] || die "SSH public key not found: $pub"
   key=$(head -1 "$pub")
   [[ "$key" =~ ^(ssh-|ecdsa-|sk-)[A-Za-z0-9@.+/=\ _:-]+$ ]] || die "$pub does not look like a single-line SSH public key"

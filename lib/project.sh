@@ -65,11 +65,6 @@ project_clone() {
   dir=$(project_dir_from_url "$PROJECT_URL")
   case "$dir" in ""|.|..) die "Can't tell a folder name from '$PROJECT_URL'" ;; esac
   [ ! -e "$dir" ] || die "$dir already exists here; cd into it and run 'acage'"
-  if dry; then
-    run git clone -- "$PROJECT_URL" "$dir"
-    echo "(dry-run) would then continue in $PWD/$dir as 'acage' does in a repository" >&2
-    exit 0
-  fi
   git clone -- "$PROJECT_URL" "$dir" || die "Cloning $PROJECT_URL failed"
   cd "$dir" || die "Can't enter $dir"
 }
@@ -142,18 +137,14 @@ project_create() {
   [ -n "$AGENT_MD" ]       || AGENT_MD=$DATA_DIR/project-agent.md
   validate_settings
   log "New cage '$VM' for $PROJECT_ROOT ($BACKEND backend; at most $RAM_MB MB RAM, $VCPUS vCPUs, $DISK_GB GB disk)"
-  if ! dry; then
-    want git; want xorriso; want ssh-keygen; want curl; want gpg; backend_check_deps
-  fi
+  want git; want xorriso; want ssh-keygen; want curl; want gpg; backend_check_deps
   check_space "$DISK_GB" "a ${DISK_GB} GB VM disk"
   check_space 1 "the Alpine image" "$IMAGE_CACHE"
   pool_remember
   # Saved first, so a create that fails half-way is retried under this name.
   # A fresh cage starts with none of an earlier cage's progress.
-  if ! dry; then
-    config_set "project_$VM" "$PROJECT_ROOT"
-    config_unset "project_copied_$VM"; config_unset "project_setup_$VM"; config_unset "preview_port_$VM"
-  fi
+  config_set "project_$VM" "$PROJECT_ROOT"
+  config_unset "project_copied_$VM"; config_unset "project_setup_$VM"; config_unset "preview_port_$VM"
   cmd_image
   cmd_create
 }
@@ -169,7 +160,6 @@ project_copy_in() {
   dirty=$(git -C "$PROJECT_ROOT" status --porcelain)
   [ -z "$dirty" ] || warn "Only committed work is copied into the cage; these uncommitted changes stay here:
 $(printf '%s\n' "$dirty" | head -10 | sed 's/^/    /')"
-  if dry; then run git push "$VM:$VM" "HEAD:refs/heads/$br"; return 0; fi
   qbr=$(printf '%q' "$br")
   # git can't push between SHA-1 and SHA-256 repositories, so the cage's uses
   # the host's format. An empty one left in the wrong format is made again.
@@ -398,7 +388,6 @@ cmd_project() {
   local seen
   FORWARD_PID=""
   if ! backend_exists "$VM"; then project_create || return 1; fi
-  dry && return 0
   project_ready
   if [ "$(config_get "project_copied_$VM")" != 1 ]; then
     project_copy_in

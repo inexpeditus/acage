@@ -43,10 +43,6 @@ push_paths() {
   [[ "$dest" != *[$'\n\r']* ]] || die "Refusing a destination with line breaks"
   qdest=$(printf '%q' "$dest")
   for p in "$@"; do push_check "$p"; done
-  if dry; then
-    for p in "$@"; do run "tar -C $(dirname "$p") -cf - $(basename "$p") | ssh $user@$vm 'tar -C ~/$dest -xf -'"; done
-    return 0
-  fi
   for p in "$@"; do
     # One archive per path, so each keeps its own name at the destination.
     # ./NAME, so a name starting with '-' isn't read as an option.
@@ -89,7 +85,6 @@ paste_image() {
   t=${type#image/}; [ "$t" != jpeg ] || t=jpg
   name=paste-$(date +%Y%m%d-%H%M%S).$t
   path=/home/$AGENT_USER/pastes/$name
-  if dry; then run "clipboard $type | ssh $AGENT_USER@$vm 'cat >~/pastes/$name'"; return 0; fi
   if [ "$tool" = wl ]; then wl-paste --no-newline --type "$type"
   else xclip -selection clipboard -t "$type" -o; fi \
     | vm_ssh "$vm" "$AGENT_USER" "mkdir -p pastes && cat >pastes/$name" \

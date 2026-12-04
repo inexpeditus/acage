@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Image cache (lib/alpine.sh): newest-wins, pruning, and the dry run.
+# Image cache (lib/alpine.sh): newest-wins and pruning.
 
 mk_cached() { mkdir -p "$IMAGE_CACHE"; : >"$IMAGE_CACHE/generic_alpine-$1-$2-uefi-cloudinit-r$3.qcow2"; }
 
@@ -34,13 +34,6 @@ test_prune_keeps_only_the_named_image() {
 test_prepare_disk_needs_a_cached_image() {
   load_libs qemu
   assert_fails "No Alpine image is cached" image_prepare_disk "$TMP/disk.qcow2"
-}
-
-test_image_dry_run_downloads_nothing() {
-  acage_run image -n --backend qemu --pool-dir "$POOL"
-  assert_rc 0
-  assert_out "would reuse it from"
-  [ ! -e "$XDG_CACHE_HOME/acage/images" ] || fail "dry run created the cache"
 }
 
 # fake_mirror -> a curl that serves files under $TMP/mirror, and 404s the rest.

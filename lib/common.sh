@@ -6,24 +6,17 @@ log()  { printf '\033[1;34m==>\033[0m %s\n' "$*" >&2; }
 warn() { printf '\033[1;33mwarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
-dry() { [ "$DRY_RUN" = 1 ]; }
-
 # term_safe -> stdin without control characters (tabs and newlines kept), for
 # printing text the cage wrote: escape sequences in it could otherwise drive
 # your terminal.
 term_safe() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
 interactive() { [ -t 0 ]; }
 
-# In dry-run mode state-changing commands are printed, not executed. With
-# --verbose (VERBOSE=1) they are printed and then executed, so you can see
-# exactly what acage does while installing or creating a VM.
+# run CMD... -> runs a state-changing command, printing it first with
+# --verbose (VERBOSE=1), so you can see exactly what acage does.
 run() {
-  if dry; then
-    printf '\033[1;33m[dry-run]\033[0m %s\n' "$*" >&2
-  else
-    [ "${VERBOSE:-0}" = 1 ] && printf '\033[1;36m[run]\033[0m %s\n' "$*" >&2
-    "$@"
-  fi
+  [ "${VERBOSE:-0}" != 1 ] || printf '\033[1;36m[run]\033[0m %s\n' "$*" >&2
+  "$@"
 }
 
 # Like run, but through sudo when the pool is root-owned (libvirt backend).

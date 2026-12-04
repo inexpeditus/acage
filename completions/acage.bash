@@ -37,7 +37,7 @@ _acage() {
   # No subcommand yet: complete commands, or global flags if the word is a dash.
   if [ -z "$cmd" ]; then
     if [[ "$cur" == -* ]]; then
-      COMPREPLY=($(compgen -W "--backend --pool-dir --no-attach -y --yes -n --dry-run -v --verbose -h --help --version" -- "$cur"))
+      COMPREPLY=($(compgen -W "--backend --pool-dir --no-attach -y --yes -v --verbose -h --help --version" -- "$cur"))
     else
       COMPREPLY=($(compgen -W "$commands" -- "$cur"))
     fi
@@ -46,7 +46,7 @@ _acage() {
 
   # Flags, scoped to the subcommand.
   if [[ "$cur" == -* ]]; then
-    local flags="--backend --pool-dir -y --yes -n --dry-run -v --verbose -h --help"
+    local flags="--backend --pool-dir -y --yes -v --verbose -h --help"
     case "$cmd" in
       create) flags+=" --name --user --harness --no-packages --skip-packages --agent-md --share --no-share --password --no-doas --autostart --no-autostart --allow-lan --no-lan --ram --vcpus --disk --ssh-pubkey --no-wait" ;;
       quick) flags+=" --name --user --harness --agent-md --no-doas --no-autostart --allow-lan --ram --vcpus --disk --ssh-pubkey" ;;

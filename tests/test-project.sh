@@ -60,8 +60,8 @@ test_project_name_is_reused_for_the_same_path() {
 test_project_mode_in_a_repo() {
   make_repo "$TMP/My_Shop"
   cd "$TMP/My_Shop"
-  acage_run -n --disk 1   # small enough for any test machine's free space
-  assert_rc 0
+  # It stops at the download (the stand-in curl fails), after choosing.
+  acage_run --disk 1
   assert_out "New cage 'my-shop'"
   # The stand-in virsh refuses, so libvirt isn't usable.
   assert_out "libvirt isn't usable here"
@@ -74,13 +74,13 @@ test_project_mode_prefers_libvirt() {
   stub perl 'exit 0'
   make_repo "$TMP/shop"
   cd "$TMP/shop"
-  acage_run -n --disk 1 --pool-dir "$POOL"
+  acage_run --disk 1 --pool-dir "$POOL"
   assert_out "(libvirt backend"
-  acage_run -n --disk 1 --pool-dir "$POOL" --backend qemu
+  acage_run --disk 1 --pool-dir "$POOL" --backend qemu
   assert_out "(qemu backend"
   mkdir -p "$XDG_CONFIG_HOME/acage"
   printf 'backend_shop=qemu\nproject_shop=%s\n' "$TMP/shop" >"$XDG_CONFIG_HOME/acage/config"
-  acage_run -n --disk 1 --pool-dir "$POOL"
+  acage_run --disk 1 --pool-dir "$POOL"
   assert_out "(qemu backend"
 }
 
@@ -88,14 +88,17 @@ test_quick_finds_the_backend_of_its_default_vm() {
   stub virsh "echo called >>'$TMP/virsh.log'; exit 1"
   mkdir -p "$XDG_CONFIG_HOME/acage"
   echo backend_quick=qemu >"$XDG_CONFIG_HOME/acage/config"
-  acage_run quick -n --disk 1 --pool-dir "$POOL"
+  acage_run quick --disk 1 --pool-dir "$POOL"
   [ ! -e "$TMP/virsh.log" ] || fail "the saved qemu backend wasn't used"
 }
 
 test_repo_url_is_cloned_first() {
-  acage_run -n https://example.invalid/a/shop.git
-  assert_rc 0
-  assert_out "git clone -- https://example.invalid/a/shop.git shop"
+  make_repo "$TMP/src/shop"
+  git clone -q --bare "$TMP/src/shop" "$TMP/src/shop.git"
+  mkdir "$TMP/work" && cd "$TMP/work"
+  acage_run --disk 1 "file://$TMP/src/shop.git"
+  [ -f "$TMP/work/shop/README" ] || fail "not cloned into ./shop: $OUT"
+  assert_out "New cage 'shop'"
 }
 
 test_project_commands_need_a_project() {

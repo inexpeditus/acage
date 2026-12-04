@@ -39,7 +39,6 @@ vm_dir() { echo "$POOL_DIR/vms/$1"; }
 # long home folder can exceed, so the sockets live in a short private dir.
 qemu_sock_dir() {
   local d="/tmp/acage-$(id -u)"
-  if dry; then echo "$d"; return; fi
   mkdir -p -m 700 "$d" 2>/dev/null || true
   [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || die "$d is not a private directory owned by you"
   chmod 700 "$d"
@@ -67,7 +66,6 @@ qemu_firmware() {
     code=${pair%%:*}; vars=${pair#*:}
     if [ -f "$code" ] && [ -f "$vars" ]; then FW_CODE=$code; FW_VARS=$vars; return 0; fi
   done <<<"$pairs"
-  dry && { FW_CODE="<uefi-code.fd>"; FW_VARS="<uefi-vars.fd>"; return 0; }
   die "No UEFI firmware for $IMAGE_ARCH found (Debian: apt install ovmf; Arch: pacman -S edk2-ovmf)"
 }
 
@@ -114,12 +112,6 @@ backend_create() {
   run cp "$FW_VARS" "$dir/vars.fd"
   run chmod 600 "$dir/vars.fd"
   port=$(qemu_free_port)
-  if dry; then
-    echo "(dry-run) would save settings to $dir/config (SSH on 127.0.0.1:$port)" >&2
-    C_RAM_MB=$RAM_MB C_VCPUS=$VCPUS C_SSH_PORT=$port C_SHARE_DIR=$SHARE_DIR
-    qemu_launch "$vm"
-    return
-  fi
   {
     printf 'C_RAM_MB=%q\n' "$RAM_MB"
     printf 'C_VCPUS=%q\n' "$VCPUS"
@@ -132,7 +124,8 @@ backend_create() {
   fi
 }
 
-qemu_launch() {
+# qemu_args VM -> sets QEMU_ARGS to the QEMU command line for VM (C_* loaded).
+qemu_args() {
   local vm=$1 dir machine sock
   dir=$(vm_dir "$vm")
   sock=$(qemu_sock_dir)
@@ -140,7 +133,7 @@ qemu_launch() {
   # hpet=off removes the emulated HPET timer (x86): smaller device surface and
   # fewer timer-driven VM exits. libvirt's domain template already does this.
   if [ "$IMAGE_ARCH" = aarch64 ]; then machine=virt; else machine=q35,hpet=off; fi
-  local args=(
+  QEMU_ARGS=(
     -name "$vm" -machine "$machine" -accel "$QEMU_ACCEL" -cpu host
     -smp "$C_VCPUS" -m "$C_RAM_MB"
     -nodefaults -no-user-config -display none
@@ -162,23 +155,27 @@ qemu_launch() {
   # privileges or using obsolete syscalls. spawn and elevateprivileges also
   # block QEMU's own -daemonize, so acage puts it in the background instead.
   if qemu_has_sandbox; then
-    args+=(-sandbox "$QEMU_SANDBOX")
+    QEMU_ARGS+=(-sandbox "$QEMU_SANDBOX")
   else
     warn "This QEMU has no seccomp support, so $vm runs without QEMU's sandbox"
   fi
   if [ -n "$C_SHARE_DIR" ]; then
-    dry || [ -d "$C_SHARE_DIR" ] || die "Shared folder $C_SHARE_DIR no longer exists"
+    [ -d "$C_SHARE_DIR" ] || die "Shared folder $C_SHARE_DIR no longer exists"
     # security_model=none: files are created as your user on the host, never as root.
-    args+=(-virtfs "local,path=$(qesc "$C_SHARE_DIR"),mount_tag=$SHARE_TAG,security_model=none,id=fs0")
+    QEMU_ARGS+=(-virtfs "local,path=$(qesc "$C_SHARE_DIR"),mount_tag=$SHARE_TAG,security_model=none,id=fs0")
   fi
+}
+
+qemu_launch() {
+  local vm=$1 dir n
+  dir=$(vm_dir "$vm")
+  qemu_args "$vm"
   log "Starting $vm (SSH on 127.0.0.1:$C_SSH_PORT)"
-  if dry; then run "$QEMU_BIN" "${args[@]}"; return 0; fi
   rm -f "$dir/qemu.pid"
-  [ "${VERBOSE:-0}" != 1 ] || printf '\033[1;36m[run]\033[0m setsid -f %s\n' "$QEMU_BIN ${args[*]}" >&2
+  [ "${VERBOSE:-0}" != 1 ] || printf '\033[1;36m[run]\033[0m setsid -f %s\n' "$QEMU_BIN ${QEMU_ARGS[*]}" >&2
   # setsid -f: a new session, detached from this terminal, as -daemonize did.
-  setsid -f "$QEMU_BIN" "${args[@]}" </dev/null >"$dir/qemu.log" 2>&1
+  setsid -f "$QEMU_BIN" "${QEMU_ARGS[@]}" </dev/null >"$dir/qemu.log" 2>&1
   # Startup errors (firmware, KVM, a taken port) end QEMU within moments.
-  local n
   for n in $(seq 1 50); do qemu_pid "$vm" >/dev/null && break; sleep 0.1; done
   sleep 0.5
   qemu_pid "$vm" >/dev/null && return 0
@@ -224,7 +221,6 @@ backend_stop() {
   qemu_load "$1"
   pid=$(qemu_pid "$1") || { log "$1 is not running"; return 0; }
   sock="$(qemu_sock_dir)/$1.monitor"
-  if dry; then run kill "$pid"; return 0; fi
   if command -v nc >/dev/null && printf 'system_powerdown\n' | nc -U -w 1 "$sock" >/dev/null 2>&1; then
     echo -n "Waiting for $1 to shut down" >&2
     for n in $(seq 1 30); do
@@ -247,7 +243,7 @@ backend_delete() {
   if backend_exists "$1" && pid=$(qemu_pid "$1"); then run kill "$pid"; fi
   [ ! -d "$dir" ] || run rm -rf "$dir"
   run rm -f "$(qemu_sock_dir)/$1".{console,monitor}
-  dry || rmdir "$(qemu_sock_dir)" 2>/dev/null || true
+  rmdir "$(qemu_sock_dir)" 2>/dev/null || true
 }
 
 backend_list() {
