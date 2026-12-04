@@ -475,8 +475,8 @@ cmd_ssh() {
   backend_locate "$VM"
   sync_ssh_config_host "$VM"
   [ "$WHO" != user ] || user=$(vm_user "$VM")
-  exec ssh -o "HostName=$SSH_HOST" -o "Port=$SSH_PORT" -o "User=$user" \
-    -o "HostKeyAlias=$VM" -o StrictHostKeyChecking=accept-new "$VM" ${SSH_ARGS[@]+"${SSH_ARGS[@]}"}
+  ssh_opts "$VM" "$user"
+  exec ssh "${SSH_OPTS[@]}" "$VM" ${SSH_ARGS[@]+"${SSH_ARGS[@]}"}
 }
 
 cmd_push() {
@@ -532,9 +532,9 @@ cmd_tmux() {
   sync_ssh_config_host "$VM"
   local user a_ssh y_ssh sess
   user=$(vm_user "$VM")
-  local hk="-o HostKeyAlias=$VM -o StrictHostKeyChecking=accept-new"
-  a_ssh="ssh -o HostName=$SSH_HOST -o Port=$SSH_PORT -o User=$AGENT_USER $hk $VM"
-  y_ssh="ssh -o HostName=$SSH_HOST -o Port=$SSH_PORT -o User=$user $hk $VM"
+  # tmux runs each pane's command through a shell, so the words are quoted.
+  ssh_opts "$VM" "$AGENT_USER"; a_ssh=$(printf '%q ' ssh "${SSH_OPTS[@]}" "$VM")
+  ssh_opts "$VM" "$user"; y_ssh=$(printf '%q ' ssh "${SSH_OPTS[@]}" "$VM")
   sess="acage-$VM"
   if [ -n "${TMUX:-}" ]; then
     # Already inside tmux: open the pair as a new window in the current session.
@@ -546,8 +546,8 @@ cmd_tmux() {
     tmux new-session -d -s "$sess" -n "$VM" "$a_ssh"
     tmux split-window -h -t "$sess" "$y_ssh"
     tmux set-option -t "$sess" pane-border-status top 2>/dev/null || true
-    tmux select-pane -t "$sess:0.0" -T "$AGENT_USER — runs the AI" 2>/dev/null || true
-    tmux select-pane -t "$sess:0.1" -T "$user — you (doas)" 2>/dev/null || true
+    tmux select-pane -t "$sess:0.0" -T "$AGENT_USER: runs the AI" 2>/dev/null || true
+    tmux select-pane -t "$sess:0.1" -T "$user: you (doas)" 2>/dev/null || true
     tmux select-pane -t "$sess:0.0" 2>/dev/null || true
     exec tmux attach -t "$sess"
   fi

@@ -5,25 +5,38 @@
 #
 # The backend sets SSH_HOST and SSH_PORT before any of this runs.
 
-# Options for talking to a VM whose host key isn't recorded yet.
+# ssh_opts VM USER -> sets SSH_OPTS to the ssh options that reach USER in VM
+# at SSH_HOST:SSH_PORT with acage's key. The host key is stored under the VM's
+# name, not the reused address, and a new one is accepted without a prompt
+# while a changed one is still refused. They don't rely on the ~/.ssh/config entry, which a create interrupted before
+# the end of first boot never writes.
+ssh_opts() {
+  SSH_OPTS=(-o "HostName=$SSH_HOST" -o "Port=$SSH_PORT" -o "User=$2"
+    -o "HostKeyAlias=$1" -o StrictHostKeyChecking=accept-new
+    -o IdentitiesOnly=yes -o "IdentityFile=$(image_privkey_file)"
+    -o ForwardAgent=no -o ForwardX11=no)
+}
+
+# probe_opts VM USER -> sets SSH_OPTS for a VM whose host key isn't final yet:
+# nothing is recorded. ssh keeps the first value given for an option, so these
+# go before the usual ones. ServerAlive gives up on a silent connection.
 probe_opts() {
-  # ServerAlive: give up on a connection that went silent instead of waiting forever.
-  printf '%s\n' -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 \
-    -o ServerAliveCountMax=4 -o UserKnownHostsFile=/dev/null \
-    -o StrictHostKeyChecking=no -o LogLevel=ERROR -o IdentitiesOnly=yes \
-    -o "IdentityFile=$(image_privkey_file)" -o "HostName=$SSH_HOST" -o "Port=$SSH_PORT"
+  local probe=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15
+    -o ServerAliveCountMax=4 -o UserKnownHostsFile=/dev/null
+    -o StrictHostKeyChecking=no -o LogLevel=ERROR)
+  ssh_opts "$1" "$2"
+  SSH_OPTS=("${probe[@]}" "${SSH_OPTS[@]}")
 }
 
 # wait_for_key_login VM USER -> waits for sshd to accept the seeded key.
 # Gives up early (instead of spinning for minutes) if sshd is reachable but
 # rejects the key outright, since that means first-boot setup did not apply it.
 wait_for_key_login() {
-  local vm=$1 user=$2 n out denied=0 opts
-  opts=$(probe_opts)
+  local vm=$1 user=$2 n out denied=0
+  probe_opts "$vm" "$user"
   echo -n "Waiting for key login to work in the VM" >&2
   for n in $(seq 1 180); do
-    # shellcheck disable=SC2086 # one option per line, none contain spaces
-    if out=$(IFS=$'\n'; ssh $opts "${user}@${vm}" true 2>&1); then
+    if out=$(ssh "${SSH_OPTS[@]}" "$vm" true 2>&1); then
       echo >&2
       return 0
     fi
@@ -44,10 +57,9 @@ wait_for_key_login() {
 
 # ssh_probe VM USER CMD... -> runs CMD in the VM without recording a host key.
 ssh_probe() {
-  local vm=$1 user=$2 opts; shift 2
-  opts=$(probe_opts)
-  # shellcheck disable=SC2086
-  (IFS=$'\n'; exec ssh $opts -o BatchMode=no "${user}@${vm}" "$@")
+  local vm=$1 user=$2; shift 2
+  probe_opts "$vm" "$user"
+  ssh "${SSH_OPTS[@]}" "$vm" "$@"
 }
 
 # The block acage manages in ~/.ssh/config is fenced by these markers.
@@ -122,15 +134,13 @@ sync_ssh_config_host() {
   [ "$cur" = "$SSH_HOST" ] || write_ssh_config_entry "$vm"
 }
 
-# vm_ssh VM USER ARGS... -> ssh as USER through the config entry, with the
-# current address. Reuses a multiplexed connection (ControlMaster), so the
+# vm_ssh VM USER ARGS... -> ssh as USER in VM. Reuses a multiplexed connection (ControlMaster), so the
 # several non-interactive checks run in provisioning share one handshake
 # instead of reconnecting each time.
 vm_ssh() {
   local vm=$1 user=$2; shift 2
-  ssh -o "HostName=$SSH_HOST" -o "Port=$SSH_PORT" -o HostKeyAlias="$vm" \
-      -o StrictHostKeyChecking=accept-new -o "User=$user" \
-      -o ControlMaster=auto -o "ControlPath=${TMPDIR:-/tmp}/acage-mux-%C" -o ControlPersist=20 \
+  ssh_opts "$vm" "$user"
+  ssh "${SSH_OPTS[@]}" -o ControlMaster=auto -o "ControlPath=${TMPDIR:-/tmp}/acage-mux-%C" -o ControlPersist=20 \
       "$vm" "$@"
 }
 
@@ -161,13 +171,8 @@ attach() {
     esac
   fi
   [ "$who" = user ] || user=$AGENT_USER
-  # HostKeyAlias pins the known_hosts entry to the VM name (not the reused
-  # 127.0.0.1:port), and accept-new records a first/unknown key without the
-  # interactive "authenticity can't be established" prompt while still refusing
-  # a CHANGED key. So re-attaching to an existing VM is never blocked by a
-  # prompt, even if its ssh-config/known_hosts entry was removed meanwhile.
-  exec ssh -o "HostName=$SSH_HOST" -o "Port=$SSH_PORT" -o "User=$user" \
-    -o "HostKeyAlias=$vm" -o StrictHostKeyChecking=accept-new "$vm"
+  ssh_opts "$vm" "$user"
+  exec ssh "${SSH_OPTS[@]}" "$vm"
 }
 
 # provision_api_keys VM -> asks once per provider and stores the key for each harness.

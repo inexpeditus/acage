@@ -136,6 +136,9 @@ change behaviour.
 
 ### Fixed
 
+- A cage whose first boot was interrupted can be used again: `attach`, `ssh`,
+  `tmux`, `pull` and project mode always log in with acage's key, instead of
+  relying on the `~/.ssh/config` entry written at the end of first boot.
 - Cleaning up old Alpine images no longer deletes one that a running VM, or a
   VM in another saved qemu pool, is built on.
 - When Alpine's latest release has no VM images yet, acage uses the newest

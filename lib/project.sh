@@ -122,8 +122,8 @@ project_default_vcpus() {
 
 # GIT_SSH_COMMAND that reaches the agent account in the cage.
 project_git_ssh() {
-  printf 'ssh -o HostName=%q -o Port=%q -o User=%q -o HostKeyAlias=%q -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o IdentityFile=%q -o BatchMode=yes -o ControlPath=none' \
-    "$SSH_HOST" "$SSH_PORT" "$AGENT_USER" "$VM" "$(image_privkey_file)"
+  ssh_opts "$VM" "$AGENT_USER"
+  printf '%q ' ssh "${SSH_OPTS[@]}" -o BatchMode=yes -o ControlPath=none
 }
 
 # project_git ARGS... -> git in the project on the host, talking to the cage.
@@ -272,9 +272,8 @@ preview_free_port() {
 project_forward() {
   local port=$1 hp n
   hp=$(preview_free_port "$port") || die "No free local port near $port for the preview"
-  local args=(-N -o ExitOnForwardFailure=yes -o ControlPath=none
-    -o "HostName=$SSH_HOST" -o "Port=$SSH_PORT" -o "User=$AGENT_USER" -o "HostKeyAlias=$VM"
-    -o StrictHostKeyChecking=accept-new -o IdentitiesOnly=yes -o "IdentityFile=$(image_privkey_file)"
+  ssh_opts "$VM" "$AGENT_USER"
+  local args=(-N -o ExitOnForwardFailure=yes -o ControlPath=none "${SSH_OPTS[@]}"
     -L "127.0.0.1:$hp:localhost:$port" "$VM")
   PREVIEW_URL="http://localhost:$hp"
   if [ "${2:-}" != bg ]; then
@@ -304,9 +303,8 @@ project_open_agent() {
       inner="if ls ~/.claude/projects/-home-$AGENT_USER-$VM/*.jsonl >/dev/null 2>&1; then exec claude --continue; else exec claude; fi" ;;
     *) c=$(harness_command "$h"); inner="exec $c" ;;
   esac
-  ssh -t -o "HostName=$SSH_HOST" -o "Port=$SSH_PORT" -o "User=$AGENT_USER" \
-    -o "HostKeyAlias=$VM" -o StrictHostKeyChecking=accept-new "$VM" \
-    "exec sh -lc 'cd ~/$VM && $inner'"
+  ssh_opts "$VM" "$AGENT_USER"
+  ssh -t "${SSH_OPTS[@]}" "$VM" "exec sh -lc 'cd ~/$VM && $inner'"
 }
 
 # project_injection_count -> how many suspected prompt injections the agent

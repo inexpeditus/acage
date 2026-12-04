@@ -167,3 +167,14 @@ test_term_safe_drops_escape_sequences() {
   load_libs
   assert_eq "$(printf 'a\033[31mb\033]0;t\007\tc' | term_safe)" "$(printf 'a[31mb]0;t\tc')"
 }
+
+test_ssh_uses_acage_key_without_config_entry() {
+  load_libs
+  SSH_HOST=10.0.0.5 SSH_PORT=22
+  stub ssh 'printf "%s\n" "$@"'
+  OUT=$(vm_ssh box agent true; attach box agent)
+  assert_out "IdentityFile=$HOME/.ssh/id_acage"
+  assert_out "IdentitiesOnly=yes"
+  assert_out "HostKeyAlias=box"
+  [ ! -e "$HOME/.ssh/config" ] || fail "an SSH config entry was written"
+}
